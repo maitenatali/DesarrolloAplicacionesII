@@ -71,13 +71,6 @@ def create_app(
 
     for module in (health, courses, exams, grades, attendance, actas, results, students, calendar):
         app.register_blueprint(module.bp, url_prefix="/api/v1")
-    if cfg.mock_core_enabled:
-        from app.mock_core.routes import bp as mock_core_bp
-
-        app.register_blueprint(mock_core_bp)
-        getLogger("app").warning(
-            "mock_core_enabled: local CORE simulator serves /api/v1/auth, wallets, notifications"
-        )
     register_error_handlers(app)
     register_inline_dispatch(app)
     spec.register(app)  # SpecTree -> /apidocs/swagger, /apidocs/openapi.json

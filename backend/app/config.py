@@ -16,6 +16,14 @@ class ConfigError(Exception):
         super().__init__("Invalid configuration:\n - " + "\n - ".join(problems))
 
 
+def _db_url(url: str) -> str:
+    """Railway/Heroku entregan postgres:// o postgresql://; SQLAlchemy necesita el driver (psycopg 3) en el esquema."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix) :]
+    return url
+
+
 def _csv(value: str) -> tuple[str, ...]:
     return tuple(p.strip() for p in value.split(",") if p.strip())
 
@@ -58,11 +66,9 @@ class Settings:
     student_directory_auth: str = "static_bearer"
     student_directory_static_token: str = ""
 
-    mock_core_enabled: bool = False
-    mock_core_service_clients: tuple[str, ...] = ()  # "clientId:secret" pairs accepted by the simulator
+    # Datos de ejemplo de `flask seed` y de los adaptadores en modo mock (los tests usan `base`).
+    # CORE, GA y Backoffice simulados NO viven acá: son el servicio aparte `mock-core/` (ver mock-core/README.md).
     mock_dataset: str = "base"  # base = test fixtures (Appendix B) | demo = realistic data for demos
-    access_token_ttl: int = 900
-    refresh_token_ttl: int = 7 * 24 * 3600
     student_portal_base_url: str = "/student"  # prefix of actionUrl in notifications sent to students
 
     academic_mode: str = "mock"
@@ -197,7 +203,7 @@ class Settings:
             app_timezone=tz,
             log_level=(s("LOG_LEVEL") or "INFO").upper(),
             cors_origins=c("CORS_ORIGINS", ()),
-            database_url=s("DATABASE_URL"),
+            database_url=_db_url(s("DATABASE_URL")),
             db_pool_size=i("DB_POOL_SIZE", 5),
             db_pool_recycle=i("DB_POOL_RECYCLE", 1800),
             auth_verifier=auth_verifier,
@@ -213,11 +219,7 @@ class Settings:
             teacher_roles=c("TEACHER_ROLES", cls.teacher_roles),
             service_roles=c("SERVICE_ROLES", cls.service_roles),
             service_modules=c("SERVICE_MODULES", cls.service_modules),
-            mock_core_enabled=b("MOCK_CORE_ENABLED", False),
-            mock_core_service_clients=c("MOCK_CORE_SERVICE_CLIENTS", ()),
             mock_dataset=choice("MOCK_DATASET", "base", ("base", "demo")),
-            access_token_ttl=i("ACCESS_TOKEN_TTL_SECONDS", 900),
-            refresh_token_ttl=i("REFRESH_TOKEN_TTL_SECONDS", 7 * 24 * 3600),
             student_portal_base_url=(s("STUDENT_PORTAL_BASE_URL") or cls.student_portal_base_url).rstrip("/"),
             admin_roles=c("ADMIN_ROLES", cls.admin_roles),
             gateway_hmac_enabled=b("GATEWAY_HMAC_ENABLED", False),
@@ -273,9 +275,9 @@ class Settings:
         ):
             if mode_ == "live" and not m:
                 problems.append(f"{name} is required when its mode is live")
-        if settings.auth_verifier == "jwt" and not (settings.core_jwks_url or settings.mock_core_enabled):
+        if settings.auth_verifier == "jwt" and not settings.core_jwks_url:
             problems.append(
-                "CORE_JWKS_URL is required when AUTH_VERIFIER=jwt (or set MOCK_CORE_ENABLED=true)"
+                "CORE_JWKS_URL is required when AUTH_VERIFIER=jwt (e.g. <CORE>/.well-known/jwks.json)"
             )
         if problems:
             raise ConfigError(problems)

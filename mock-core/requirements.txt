@@ -1,0 +1,9 @@
+flask>=3.0,<4
+flask-sqlalchemy>=3.1,<4
+flask-socketio>=5.3,<6
+simple-websocket>=1.0
+sqlalchemy>=2.0,<3
+psycopg[binary]>=3.1,<4
+pydantic>=2.5,<3
+pyjwt[crypto]>=2.8,<3
+gunicorn>=22

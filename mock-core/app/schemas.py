@@ -144,3 +144,28 @@ class NotificationCreateRequest(CoreModel):
 
 class Empty(RootModel[dict]):
     pass
+
+
+class DebitRequest(CoreModel):
+    """POST /internal/v1/wallets/{userId}/debits y /credits (módulos de cobro)."""
+
+    amount: DecimalStr
+    currency: Literal["ARS"] = "ARS"
+    concept: Annotated[str, Field(min_length=1, max_length=30)]
+    sourceModule: Annotated[str, Field(min_length=1, max_length=30)]
+    externalReference: Annotated[str, Field(min_length=1, max_length=150)]
+
+
+class ReversalRequest(CoreModel):
+    reason: Annotated[str, Field(min_length=1, max_length=255)]
+    amount: DecimalStr | None = None
+
+
+class EventEnvelope(BaseModel):
+    """Sobre de eventos de CORE (POST /internal/v1/events). Se aceptan campos extra: CORE los guarda tal cual."""
+
+    model_config = ConfigDict(extra="allow")
+    eventId: Annotated[str, Field(min_length=36, max_length=36)]
+    eventType: Annotated[str, Field(min_length=1, max_length=100)]
+    source: Annotated[str, Field(min_length=1, max_length=40)]
+    data: dict

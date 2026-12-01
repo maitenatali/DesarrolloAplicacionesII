@@ -3,8 +3,19 @@ import { useGetPurchasesQuery } from '../api/api';
 import AppShell, { useCurrentTeacher } from '../components/AppShell';
 import * as I from '../components/icons.generated';
 import { isoLongDate, isoShortDate, isoTime, money } from '../lib/format';
-import { purchaseCode } from '../lib/purchases';
+import { paymentInfo, purchaseCode } from '../lib/purchases';
 import '../styles/pages/23.css';
+
+/** Billetera: el medio de pago de las compras es el saldo institucional (nunca una tarjeta). */
+function WalletIcon(props) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" {...props}>
+      <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H15v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="3" y="6.5" width="14" height="9.5" rx="2" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="13.5" cy="11.25" r="1" fill="currentColor" />
+    </svg>
+  );
+}
 
 export default function PurchaseDetail() {
   const navigate = useNavigate();
@@ -119,11 +130,11 @@ export default function PurchaseDetail() {
               <div className="panel-body">
                 <div className="payment-row">
                   <span className="payment-icon">
-                    <I.i15 />
+                    <WalletIcon />
                   </span>
                   <div>
-                    <p className="payment-main-text">Cuenta institucional</p>
-                    <p className="payment-sub-text">Débito de saldo UADEnet ({p.currency})</p>
+                    <p className="payment-main-text">{paymentInfo(p).title}</p>
+                    <p className="payment-sub-text">{paymentInfo(p).detail}</p>
                   </div>
                 </div>
               </div>

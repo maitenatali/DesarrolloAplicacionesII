@@ -9,7 +9,8 @@ Regueira, Tomas (1150229) · Suazo Verger, Juan (1152309) · Varone, Maximo (115
 
 | Carpeta | Qué es |
 |---|---|
-| `backend/` | API REST en Python/Flask (`teacher-service`) + PostgreSQL 16. Incluye un **simulador de CORE** (login, JWKS, wallet, notificaciones). |
+| `backend/` | API REST en Python/Flask (`teacher-service`) + PostgreSQL 16. Consume CORE, Gestión Académica y Backoffice por HTTP. |
+| `mock-core/` | Servicio **aparte** que simula CORE (login, JWKS, wallet, notificaciones + Socket.IO en tiempo real), Gestión Académica y Backoffice. Despliegue en Railway: `docs/RAILWAY.md`. |
 | `frontend/` | Aplicación web en React 19 + Vite + Redux Toolkit (RTK Query). Replica las pantallas de los mockups. |
 | `mockup_pantallas/` | Mockups HTML de la 1ª entrega (se abren directo en el navegador). |
 | `docs/` | Arquitectura y diseño del sistema. |

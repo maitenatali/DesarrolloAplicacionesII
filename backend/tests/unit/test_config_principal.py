@@ -55,3 +55,13 @@ def test_principal_from_me():
         }
     )
     assert p.user_id == "9f" and p.roles == {"TEACHER", "ROLE_X"} and p.status == "ACTIVE"
+
+
+@pytest.mark.parametrize("raw", ["postgres://u:p@h:5432/db", "postgresql://u:p@h:5432/db"])
+def test_database_url_from_railway_gets_the_psycopg_driver(raw):
+    s = Settings.from_env(environ={"DATABASE_URL": raw, "AUTH_VERIFIER": "dev"})
+    assert s.database_url == "postgresql+psycopg://u:p@h:5432/db"
+    already = Settings.from_env(
+        environ={"DATABASE_URL": "postgresql+psycopg://u:p@h/db", "AUTH_VERIFIER": "dev"}
+    )
+    assert already.database_url == "postgresql+psycopg://u:p@h/db"

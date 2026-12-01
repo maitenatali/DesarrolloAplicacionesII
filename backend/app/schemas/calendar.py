@@ -53,7 +53,11 @@ class PurchaseItemDto(ApiModel):
 
 
 class PurchaseDto(ApiModel):
+    """Las compras se abonan únicamente con saldo institucional (débito de la billetera de CORE, concepto
+    STORE_PURCHASE). No existe otro medio de pago, por eso `paymentMethod` es una constante del contrato."""
+
     purchase_id: str
+    payment_method: Literal["INSTITUTIONAL_BALANCE"] = "INSTITUTIONAL_BALANCE"
     created_at: Instant
     total: str
     currency: str

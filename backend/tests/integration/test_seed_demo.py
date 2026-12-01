@@ -2,8 +2,7 @@ from sqlalchemy import func, select
 
 from app.extensions import db
 from app.integrations import fixtures_demo as fx
-from app.models import Acta, Asistencia, Calificacion, Clase, Examen, MockCoreUser, OutboxEvent
-from app.seed import load_mock_core_seed
+from app.models import Acta, Asistencia, Calificacion, Clase, Examen, OutboxEvent
 from app.seed_demo import load_demo_seed
 from tests.conftest import make_app
 from tests.helpers import as_teacher
@@ -18,8 +17,6 @@ def test_demo_seed_is_consistent_and_usable(database_url):
     with app.app_context():
         assert load_demo_seed() is True
         assert load_demo_seed() is False  # idempotent
-        assert load_mock_core_seed("demo") == len(fx.PROFILES) + 1  # + secretaría académica
-        assert _count(MockCoreUser) == len(fx.PROFILES) + 1
 
         assert _count(Clase, Clase.curso_id == 42) == 10
         assert _count(Clase, Clase.curso_id == 43) == 11

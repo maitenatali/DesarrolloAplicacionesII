@@ -1,9 +1,10 @@
-"""E2E 3/3 — What leaves the teacher module, and the CORE-side features the portal uses.
+"""E2E 3/3 — Lo que SALE del módulo docente hacia el ecosistema.
 
-grade published → outbox (event + student notification, same transaction) → dispatcher → CORE envelope
-contract + student sees the notification in CORE (/api/v1/notifications); FINAL acta → per-student
-`teacher.course-result-published.v1` for Analítica; wallet balance / top-up idempotency; and every
-route of the CORE simulator exercised.
+nota publicada → outbox (evento + notificación al alumno, misma transacción) → dispatcher → sobre de CORE
+(contrato de POST /internal/v1/events) y notificación (contrato de POST /internal/v1/notifications);
+acta FINAL → `teacher.course-result-published.v1` por alumno para Analítica.
+
+El lado de CORE (login, billetera, notificaciones, Socket.IO) se prueba en `mock-core/tests`.
 """
 
 from __future__ import annotations
@@ -11,51 +12,25 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
-from flask import request_started
 from sqlalchemy import select
 
 from app.extensions import db
 from app.models import Calificacion, Examen, OutboxEvent
 from app.services import event_service
+from tests.conftest import TEACHER_ID, mint_token
 
 JUAN = "ba310c57-a684-4dbf-a4a4-905fcfbefa08"
 LUCAS = "c3a1e0d2-5b6f-4c7a-8d9e-0f1a2b3c4d57"
 ANA = "d4b2f1e3-6c7a-4d8b-9eaf-102b3c4d5e58"
-CORE_PREFIXES = ("/api/v1/auth", "/api/v1/wallets", "/api/v1/notifications", "/internal/", "/.well-known")
 
 
-def _login(c, email):
-    r = c.post("/api/v1/auth/login", json={"email": email, "password": "Uade2026!"})
-    assert r.status_code == 200
-    return {"Authorization": f"Bearer {r.get_json()['accessToken']}"}
+def test_e2e_events_and_notifications(e2e_app, seeded, core_key):
+    _flow(e2e_app, core_key)
 
 
-def test_e2e_events_notifications_and_wallet(e2e_app, seeded):
-    hit: set[tuple[str, str]] = set()
-
-    def _record(sender, **_):
-        from flask import request
-
-        if request.url_rule is not None:
-            hit.add((request.method, request.url_rule.rule))
-
-    request_started.connect(_record, e2e_app)
-    try:
-        _flow(e2e_app)
-    finally:
-        request_started.disconnect(_record, e2e_app)
-    expected = {
-        (m, r.rule)
-        for r in e2e_app.url_map.iter_rules()
-        for m in r.methods - {"HEAD", "OPTIONS"}
-        if r.rule.startswith(CORE_PREFIXES)
-    }
-    assert expected - hit == set(), f"CORE simulator routes not exercised: {sorted(expected - hit)}"
-
-
-def _flow(app):
+def _flow(app, core_key):
     c = app.test_client()
-    teacher = _login(c, "maria.gomez@uade.edu.ar")
+    teacher = {"Authorization": "Bearer " + mint_token(core_key, sub=TEACHER_ID, roles=("TEACHER",))}
     integ = app.extensions["integrations"]
     cid = str(uuid.uuid4())
 
@@ -123,24 +98,13 @@ def _flow(app):
         LUCAS: "DESAPROBADO",
     }
 
-    # ── the student sees the notification in CORE (TPO §1: real-time result notification) ──
-    student = _login(c, "juan.perez@uade.edu.ar")
-    assert c.get("/api/v1/notifications/unread-count", headers=student).get_json() == {"count": 1}
-    items = c.get("/api/v1/notifications?read=false", headers=student).get_json()["items"]
-    n = items[0]
+    # ── notificación al alumno: contrato de POST /internal/v1/notifications ─────────────
+    sent = integ.notifications.sent
+    assert len(sent) == 2 and {n["userId"] for n in sent} == {JUAN, LUCAS}
+    n = next(n for n in sent if n["userId"] == JUAN)
+    assert set(n) >= {"userId", "type", "title", "message", "sourceModule", "sourceReference"}
     assert n["type"] == "TEACHER_EXAM_RESULT_PUBLISHED" and n["sourceModule"] == "teacher"
     assert n["actionUrl"] == f"/student/courses/42/exams/{final_id}" and "8" in n["message"]
-    assert c.patch(f"/api/v1/notifications/{n['id']}", json={"read": True}, headers=student).get_json()[
-        "readAt"
-    ]
-    assert (
-        c.patch(f"/api/v1/notifications/{n['id']}", json={"read": True}, headers=teacher).status_code == 404
-    )
-    assert (
-        c.patch(f"/api/v1/notifications/{n['id']}", json={"read": False}, headers=student).status_code == 200
-    )
-    assert c.post("/api/v1/notifications/read-all", headers=student).status_code == 204
-    assert c.get("/api/v1/notifications/unread-count", headers=student).get_json() == {"count": 0}
 
     # ── FINAL acta → one course-result event per decided student (Analítica contract) ──
     acta = c.post(
@@ -167,72 +131,3 @@ def _flow(app):
         "actaNumber": acta.get_json()["number"],
     }
     assert any(e["eventType"] == "teacher.acta-generated.v1" for e in integ.core_events.published)
-
-    # ── wallet (CORE): balance, history, top-up idempotency and error codes ──────────────
-    w = c.get("/api/v1/wallets/me", headers=teacher).get_json()
-    assert w["balance"] == "15000.00" and w["currency"] == "ARS"
-    key = str(uuid.uuid4())
-    top = {"amount": "5000.00", "currency": "ARS", "paymentMethodToken": "mock-approved"}
-    t1 = c.post("/api/v1/wallets/me/top-ups", json=top, headers={**teacher, "Idempotency-Key": key})
-    assert t1.status_code == 201 and t1.get_json()["balanceAfter"] == "20000.00"
-    t2 = c.post("/api/v1/wallets/me/top-ups", json=top, headers={**teacher, "Idempotency-Key": key})
-    assert t2.get_json()["transactionId"] == t1.get_json()["transactionId"]  # replay, not a 2nd credit
-    conflict = c.post(
-        "/api/v1/wallets/me/top-ups",
-        json={**top, "amount": "1.00"},
-        headers={**teacher, "Idempotency-Key": key},
-    )
-    assert conflict.status_code == 409 and conflict.get_json()["code"] == "IDEMPOTENCY_CONFLICT"
-    assert (
-        c.post("/api/v1/wallets/me/top-ups", json=top, headers=teacher).get_json()["code"]
-        == "IDEMPOTENCY_KEY_REQUIRED"
-    )
-    rejected = c.post(
-        "/api/v1/wallets/me/top-ups",
-        json={**top, "paymentMethodToken": "mock-rejected"},
-        headers={**teacher, "Idempotency-Key": str(uuid.uuid4())},
-    )
-    assert rejected.status_code == 422 and rejected.get_json()["code"] == "WALLET_TOPUP_REJECTED"
-    assert (
-        c.post(
-            "/api/v1/wallets/me/top-ups",
-            json={**top, "amount": "1.234"},
-            headers={**teacher, "Idempotency-Key": str(uuid.uuid4())},
-        ).status_code
-        == 400
-    )
-    assert c.get("/api/v1/wallets/me", headers=teacher).get_json()["balance"] == "20000.00"
-    txs = c.get("/api/v1/wallets/me/transactions?limit=10", headers=teacher).get_json()["items"]
-    assert [t["concept"] for t in txs] == ["TOP_UP", "TOP_UP"] and txs[0]["amount"] == "5000.00"
-    admin = _login(c, "secretaria.academica@uade.edu.ar")  # no wallet:credit:self
-    assert (
-        c.post(
-            "/api/v1/wallets/me/top-ups", json=top, headers={**admin, "Idempotency-Key": str(uuid.uuid4())}
-        ).status_code
-        == 403
-    )
-
-    # ── remaining CORE routes ─────────────────────────────────────────────────────────
-    assert c.get("/api/v1/auth/me", headers=teacher).status_code == 200
-    assert c.get("/.well-known/jwks.json").status_code == 200
-    assert c.post("/api/v1/auth/refresh").status_code == 200
-    svc = c.post(
-        "/internal/v1/service-auth/token",
-        json={"clientId": "student-service", "clientSecret": "student-secret"},
-    ).get_json()
-    note = {
-        "userId": JUAN,
-        "type": "PING",
-        "title": "t",
-        "message": "m",
-        "sourceModule": "student",
-        "sourceReference": "p/1",
-    }
-    assert (
-        c.post(
-            "/internal/v1/notifications", json=note, headers={"Authorization": f"Bearer {svc['accessToken']}"}
-        ).status_code
-        == 201
-    )
-    assert c.post("/api/v1/auth/password/forgot", json={"email": "nadie@uade.edu.ar"}).status_code == 202
-    assert c.post("/api/v1/auth/logout", headers=teacher).status_code == 204

@@ -1,7 +1,7 @@
-"""Business logic of the local CORE simulator (only active with MOCK_CORE_ENABLED=true).
+"""Lógica de negocio del simulador de CORE.
 
-Mirrors the public CORE contract (https://core-api-production-e458.up.railway.app/docs) so the frontend
-can switch to the real CORE by changing a base URL. It is NOT a production identity provider.
+Copia el contrato público de CORE (https://core-api-production-e458.up.railway.app/docs): pasar al CORE real
+es cambiar la URL base. NO es un proveedor de identidad de producción.
 """
 
 from __future__ import annotations
@@ -12,27 +12,35 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
 
-import jwt as pyjwt
 from flask import current_app
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash
 
-from app.errors import AppError, BadRequest, Conflict, Forbidden, NotFound, Unauthorized
-from app.extensions import db
-from app.models import MockCoreNotification, MockCoreSession, MockCoreUser, MockCoreWalletTx
-from app.security.principal import Principal
-from app.time import now_utc
-
-from . import keys
+from .auth import Principal
+from .auth import decode as _decode
+from .auth import sign as _sign
+from .clock import now_utc
+from .db import db
+from .errors import (
+    BadRequest,
+    Conflict,
+    Forbidden,
+    NotFound,
+    Unauthorized,
+    Unprocessable,
+)
+from .models import EventLog, Notification, Session, User, WalletTx
 from .schemas import (
     CoreUser,
+    DebitRequest,
+    EventEnvelope,
     LoginResponse,
     NotificationCreateRequest,
     NotificationDto,
     NotificationPage,
+    ReversalRequest,
     ServiceTokenResponse,
     TopUpRequest,
     UnreadCount,
@@ -40,10 +48,6 @@ from .schemas import (
     WalletTxDto,
     WalletTxPage,
 )
-
-
-class Unprocessable(AppError):
-    status, title, code = 422, "Unprocessable Entity", "UNPROCESSABLE"
 
 
 def _cfg():
@@ -59,42 +63,7 @@ def _money(v: Decimal) -> str:
 
 
 # ── tokens ──────────────────────────────────────────────────────────────────────────────
-def _sign(claims: dict[str, Any], ttl: int) -> str:
-    kid, key = keys.signing_key()
-    now = now_utc()
-    cfg = _cfg()
-    payload = {
-        "iss": cfg.jwt_issuer or "uadenet-core",
-        "aud": cfg.jwt_audience or "uadenet",
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(seconds=ttl)).timestamp()),
-        "jti": str(uuid.uuid4()),
-        **claims,
-    }
-    return pyjwt.encode(payload, key, algorithm="RS256", headers={"kid": kid})
-
-
-def _decode(token: str) -> dict[str, Any]:
-    cfg = _cfg()
-    try:
-        kid = pyjwt.get_unverified_header(token).get("kid")
-        key = keys.public_key_for(kid)
-        if key is None:
-            raise pyjwt.InvalidKeyError("unknown kid")
-        return pyjwt.decode(
-            token,
-            key,
-            algorithms=["RS256"],
-            audience=cfg.jwt_audience or "uadenet",
-            issuer=cfg.jwt_issuer or "uadenet-core",
-        )
-    except pyjwt.ExpiredSignatureError as e:
-        raise Unauthorized("La sesión venció.", code="AUTH_TOKEN_EXPIRED") from e
-    except pyjwt.PyJWTError as e:
-        raise Unauthorized("Token inválido.", code="AUTH_TOKEN_INVALID") from e
-
-
-def _core_user(u: MockCoreUser) -> CoreUser:
+def _core_user(u: User) -> CoreUser:
     return CoreUser(
         id=u.id,
         email=u.email,
@@ -105,7 +74,7 @@ def _core_user(u: MockCoreUser) -> CoreUser:
     )
 
 
-def _access_token(u: MockCoreUser) -> str:
+def _access_token(u: User) -> str:
     return _sign(
         {
             "sub": u.id,
@@ -122,15 +91,15 @@ def _access_token(u: MockCoreUser) -> str:
     )
 
 
-def _new_session(u: MockCoreUser) -> str:
+def _new_session(u: User) -> str:
     jti = str(uuid.uuid4())
     ttl = _cfg().refresh_token_ttl
-    db.session.add(MockCoreSession(jti=jti, user_id=u.id, expires_at=now_utc() + timedelta(seconds=ttl)))
+    db.session.add(Session(jti=jti, user_id=u.id, expires_at=now_utc() + timedelta(seconds=ttl)))
     return _sign({"sub": u.id, "typ": "refresh", "sid": jti}, ttl)
 
 
 def login(email: str, password: str) -> tuple[LoginResponse, str]:
-    u = db.session.scalar(select(MockCoreUser).where(func.lower(MockCoreUser.email) == email.strip().lower()))
+    u = db.session.scalar(select(User).where(func.lower(User.email) == email.strip().lower()))
     if u is None or not check_password_hash(u.password_hash, password):
         raise Unauthorized("Email o contraseña incorrectos.", code="AUTH_INVALID_CREDENTIALS")
     if u.status != "ACTIVE":
@@ -149,10 +118,10 @@ def refresh(refresh_token: str | None) -> tuple[LoginResponse, str]:
     claims = _decode(refresh_token)
     if claims.get("typ") != "refresh":
         raise Unauthorized("Sesión inválida.", code="AUTH_REFRESH_INVALID")
-    s = db.session.get(MockCoreSession, claims.get("sid"), with_for_update=True)
+    s = db.session.get(Session, claims.get("sid"), with_for_update=True)
     if s is None or s.revoked_at is not None or s.expires_at <= now_utc():
         raise Unauthorized("La sesión fue cerrada o venció.", code="AUTH_REFRESH_INVALID")
-    u = db.session.get(MockCoreUser, s.user_id)
+    u = db.session.get(User, s.user_id)
     if u is None or u.status != "ACTIVE":
         raise Unauthorized("La cuenta no está activa.", code="AUTH_REFRESH_INVALID")
     s.revoked_at = now_utc()  # rotation: each refresh token works once
@@ -172,22 +141,22 @@ def logout(refresh_token: str | None) -> None:
     except Unauthorized:
         return
     db.session.execute(
-        update(MockCoreSession)
-        .where(MockCoreSession.jti == claims.get("sid"), MockCoreSession.revoked_at.is_(None))
+        update(Session)
+        .where(Session.jti == claims.get("sid"), Session.revoked_at.is_(None))
         .values(revoked_at=now_utc())
     )
     db.session.commit()
 
 
 def me(principal: Principal) -> CoreUser:
-    u = db.session.get(MockCoreUser, principal.user_id)
+    u = db.session.get(User, principal.user_id)
     if u is None:
         raise Unauthorized("Usuario inexistente.", code="AUTH_TOKEN_INVALID")
     return _core_user(u)
 
 
 def service_token(client_id: str, client_secret: str) -> ServiceTokenResponse:
-    allowed = dict(p.split(":", 1) for p in _cfg().mock_core_service_clients if ":" in p)
+    allowed = dict(p.split(":", 1) for p in _cfg().service_clients if ":" in p)
     expected = allowed.get(client_id)
     if expected is None or not hmac.compare_digest(expected.encode(), client_secret.encode()):
         raise Unauthorized("Credenciales de servicio inválidas.", code="AUTH_INVALID_CLIENT")
@@ -199,7 +168,7 @@ def service_token(client_id: str, client_secret: str) -> ServiceTokenResponse:
             "kind": "service",
             "service": module,
             "roles": [],
-            "permissions": ["notifications:write", "events:publish"],
+            "permissions": ["notifications:write", "events:publish", "wallet:debit", "wallet:credit"],
             "typ": "access",
         },
         ttl,
@@ -215,15 +184,15 @@ def _require_perm(principal: Principal, perm: str) -> None:
 
 def _balance(user_id: str) -> tuple[Decimal, datetime | None]:
     last = db.session.scalar(
-        select(MockCoreWalletTx)
-        .where(MockCoreWalletTx.user_id == user_id, MockCoreWalletTx.status == "POSTED")
-        .order_by(MockCoreWalletTx.created_at.desc(), MockCoreWalletTx.id.desc())
+        select(WalletTx)
+        .where(WalletTx.user_id == user_id, WalletTx.status == "POSTED")
+        .order_by(WalletTx.created_at.desc(), WalletTx.id.desc())
         .limit(1)
     )
     return (last.balance_after, last.created_at) if last else (Decimal("0.00"), None)
 
 
-def _tx_dto(t: MockCoreWalletTx) -> WalletTxDto:
+def _tx_dto(t: WalletTx) -> WalletTxDto:
     return WalletTxDto(
         transactionId=t.id,
         status=t.status,  # type: ignore[arg-type]
@@ -237,8 +206,8 @@ def _tx_dto(t: MockCoreWalletTx) -> WalletTxDto:
     )
 
 
-def _wallet_user(principal: Principal) -> MockCoreUser:
-    u = db.session.get(MockCoreUser, principal.user_id)
+def _wallet_user(principal: Principal) -> User:
+    u = db.session.get(User, principal.user_id)
     if u is None:
         raise NotFound("El usuario no tiene billetera.", code="WALLET_NOT_FOUND")
     return u
@@ -261,9 +230,9 @@ def transactions(principal: Principal, limit: int) -> WalletTxPage:
     _require_perm(principal, "wallet:read:self")
     u = _wallet_user(principal)
     rows = db.session.scalars(
-        select(MockCoreWalletTx)
-        .where(MockCoreWalletTx.user_id == u.id)
-        .order_by(MockCoreWalletTx.created_at.desc(), MockCoreWalletTx.id.desc())
+        select(WalletTx)
+        .where(WalletTx.user_id == u.id)
+        .order_by(WalletTx.created_at.desc(), WalletTx.id.desc())
         .limit(limit)
     ).all()
     return WalletTxPage(items=[_tx_dto(t) for t in rows], nextCursor=None)
@@ -280,15 +249,15 @@ def post_tx(
     idempotency_key: str | None = None,
     request_hash: str | None = None,
     status: str = "POSTED",
-) -> MockCoreWalletTx:
+) -> WalletTx:
     """Append a movement. Serialised per user with a row lock on the user (no lost updates)."""
-    db.session.execute(select(MockCoreUser.id).where(MockCoreUser.id == user_id).with_for_update())
+    db.session.execute(select(User.id).where(User.id == user_id).with_for_update())
     bal, _ = _balance(user_id)
     delta = amount if type_ == "CREDIT" else -amount
     new_bal = bal + delta if status == "POSTED" else bal
     if new_bal < 0:
         raise Unprocessable("Saldo insuficiente.", code="WALLET_INSUFFICIENT_FUNDS")
-    t = MockCoreWalletTx(
+    t = WalletTx(
         id=str(uuid.uuid4()),
         user_id=user_id,
         status=status,
@@ -319,9 +288,7 @@ def top_up(principal: Principal, body: TopUpRequest, idempotency_key: str | None
     u = _wallet_user(principal)
     req_hash = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
     prev = db.session.scalar(
-        select(MockCoreWalletTx).where(
-            MockCoreWalletTx.user_id == u.id, MockCoreWalletTx.idempotency_key == key
-        )
+        select(WalletTx).where(WalletTx.user_id == u.id, WalletTx.idempotency_key == key)
     )
     if prev is not None:
         if prev.request_hash != req_hash:
@@ -350,7 +317,7 @@ def top_up(principal: Principal, body: TopUpRequest, idempotency_key: str | None
 
 
 # ── notifications ───────────────────────────────────────────────────────────────────────
-def _notif_dto(n: MockCoreNotification) -> NotificationDto:
+def _notif_dto(n: Notification) -> NotificationDto:
     return NotificationDto(
         id=n.id,
         userId=n.user_id,
@@ -367,11 +334,11 @@ def _notif_dto(n: MockCoreNotification) -> NotificationDto:
 
 
 def list_notifications(principal: Principal, read: bool | None, limit: int) -> NotificationPage:
-    stmt = select(MockCoreNotification).where(MockCoreNotification.user_id == principal.user_id)
+    stmt = select(Notification).where(Notification.user_id == principal.user_id)
     if read is not None:
-        stmt = stmt.where(MockCoreNotification.read.is_(read))
+        stmt = stmt.where(Notification.read.is_(read))
     rows = db.session.scalars(
-        stmt.order_by(MockCoreNotification.created_at.desc(), MockCoreNotification.id).limit(limit)
+        stmt.order_by(Notification.created_at.desc(), Notification.id).limit(limit)
     ).all()
     return NotificationPage(items=[_notif_dto(n) for n in rows], nextCursor=None)
 
@@ -379,14 +346,14 @@ def list_notifications(principal: Principal, read: bool | None, limit: int) -> N
 def unread_count(principal: Principal) -> UnreadCount:
     n = db.session.scalar(
         select(func.count())
-        .select_from(MockCoreNotification)
-        .where(MockCoreNotification.user_id == principal.user_id, MockCoreNotification.read.is_(False))
+        .select_from(Notification)
+        .where(Notification.user_id == principal.user_id, Notification.read.is_(False))
     )
     return UnreadCount(count=int(n or 0))
 
 
 def mark(principal: Principal, notification_id: str, read: bool) -> NotificationDto:
-    n = db.session.get(MockCoreNotification, notification_id)
+    n = db.session.get(Notification, notification_id)
     if n is None or n.user_id != principal.user_id:
         raise NotFound("La notificación no existe.", code="NOTIFICATION_NOT_FOUND")
     n.read, n.read_at = read, (now_utc() if read else None)
@@ -396,28 +363,31 @@ def mark(principal: Principal, notification_id: str, read: bool) -> Notification
 
 def read_all(principal: Principal) -> None:
     db.session.execute(
-        update(MockCoreNotification)
-        .where(MockCoreNotification.user_id == principal.user_id, MockCoreNotification.read.is_(False))
+        update(Notification)
+        .where(Notification.user_id == principal.user_id, Notification.read.is_(False))
         .values(read=True, read_at=now_utc())
     )
     db.session.commit()
 
 
-def create_notification(body: NotificationCreateRequest, *, commit: bool = True) -> NotificationDto:
-    """POST /internal/v1/notifications. The tuple (user, type, sourceModule, sourceReference) is unique."""
-    if db.session.get(MockCoreUser, body.userId) is None:
+def create_notification(body: NotificationCreateRequest) -> NotificationDto:
+    """POST /internal/v1/notifications. La tupla (user, type, sourceModule, sourceReference) es única.
+
+    Después del commit se empuja `notification.created` por Socket.IO al usuario destino (tiempo real).
+    """
+    if db.session.get(User, body.userId) is None:
         raise NotFound("La identidad destino no existe.", code="IDENTITY_NOT_FOUND")
     dup = db.session.scalar(
-        select(MockCoreNotification).where(
-            MockCoreNotification.user_id == body.userId,
-            MockCoreNotification.type == body.type,
-            MockCoreNotification.source_module == body.sourceModule,
-            MockCoreNotification.source_reference == body.sourceReference,
+        select(Notification).where(
+            Notification.user_id == body.userId,
+            Notification.type == body.type,
+            Notification.source_module == body.sourceModule,
+            Notification.source_reference == body.sourceReference,
         )
     )
     if dup is not None:
         raise Conflict("La notificación ya existe.", code="NOTIFICATION_ALREADY_EXISTS")
-    n = MockCoreNotification(
+    n = Notification(
         id=str(uuid.uuid4()),
         user_id=body.userId,
         type=body.type,
@@ -430,6 +400,126 @@ def create_notification(body: NotificationCreateRequest, *, commit: bool = True)
         created_at=now_utc(),
     )
     db.session.add(n)
-    if commit:
+    db.session.commit()
+    dto = _notif_dto(n)
+    from . import (
+        realtime,  # import tardío: realtime importa este módulo para validar tokens
+    )
+
+    realtime.push_notification(dto)
+    return dto
+
+
+# ── wallet interno (módulos de cobro: Tienda, Comedor, Eventos, Biblioteca) ────────────────────
+def _internal_tx(
+    user_id: str, type_: str, body: DebitRequest, idempotency_key: str | None, *, principal: Principal
+) -> tuple[WalletTxDto, int]:
+    if db.session.get(User, user_id) is None:
+        raise NotFound("El usuario no tiene billetera.", code="WALLET_NOT_FOUND")
+    try:
+        key = str(uuid.UUID(idempotency_key or ""))
+    except ValueError:
+        raise BadRequest("Falta el header Idempotency-Key (UUID).", code="IDEMPOTENCY_KEY_REQUIRED") from None
+    amount = Decimal(body.amount)
+    if amount <= 0:
+        raise BadRequest("El monto debe ser mayor a 0.", code="WALLET_INVALID_AMOUNT")
+    req_hash = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+    prev = db.session.scalar(
+        select(WalletTx).where(WalletTx.user_id == user_id, WalletTx.idempotency_key == key)
+    )
+    if prev is not None:
+        if prev.request_hash != req_hash:
+            raise Conflict("La Idempotency-Key ya se usó con otro contenido.", code="IDEMPOTENCY_CONFLICT")
+        return _tx_dto(prev), 201
+    t = post_tx(
+        user_id,
+        type_=type_,
+        concept=body.concept,
+        amount=amount,
+        source_module=body.sourceModule or (principal.service or "unknown"),
+        external_reference=body.externalReference,
+        idempotency_key=key,
+        request_hash=req_hash,
+    )
+    db.session.commit()
+    return _tx_dto(t), 201
+
+
+def debit(user_id: str, body: DebitRequest, idempotency_key: str | None, principal: Principal):
+    """POST /internal/v1/wallets/{userId}/debits: cobro con saldo institucional (único medio de pago de compras)."""
+    return _internal_tx(user_id, "DEBIT", body, idempotency_key, principal=principal)
+
+
+def credit(user_id: str, body: DebitRequest, idempotency_key: str | None, principal: Principal):
+    """POST /internal/v1/wallets/{userId}/credits (acreditaciones de Backoffice: sueldos, becas)."""
+    return _internal_tx(user_id, "CREDIT", body, idempotency_key, principal=principal)
+
+
+def reverse(tx_id: str, body: ReversalRequest, idempotency_key: str | None) -> tuple[WalletTxDto, int]:
+    """POST /internal/v1/wallet-transactions/{id}/reversals: devuelve el total del movimiento original."""
+    try:
+        key = str(uuid.UUID(idempotency_key or ""))
+    except ValueError:
+        raise BadRequest("Falta el header Idempotency-Key (UUID).", code="IDEMPOTENCY_KEY_REQUIRED") from None
+    orig = db.session.get(WalletTx, tx_id)
+    if orig is None or orig.status != "POSTED" or orig.type == "REVERSAL":
+        raise NotFound(
+            "El movimiento a revertir no existe o ya no es revertible.", code="WALLET_TX_NOT_FOUND"
+        )
+    prev = db.session.scalar(
+        select(WalletTx).where(WalletTx.user_id == orig.user_id, WalletTx.idempotency_key == key)
+    )
+    if prev is not None:
+        return _tx_dto(prev), 201
+    amount = Decimal(body.amount) if body.amount else orig.amount
+    if amount > orig.amount:
+        raise BadRequest("El monto a revertir supera el original.", code="WALLET_INVALID_AMOUNT")
+    # Un débito se revierte con crédito (y al revés); el movimiento original queda marcado como REVERSED.
+    t = post_tx(
+        orig.user_id,
+        type_="CREDIT" if orig.type == "DEBIT" else "DEBIT",
+        concept="REFUND",
+        amount=amount,
+        source_module=orig.source_module,
+        external_reference=f"reversal/{orig.id}",
+        idempotency_key=key,
+        request_hash=hashlib.sha256(f"{orig.id}:{amount}".encode()).hexdigest(),
+    )
+    t.type = "REVERSAL"
+    t.original_tx_id = orig.id
+    orig.status = "REVERSED"
+    db.session.commit()
+    return _tx_dto(t), 201
+
+
+# ── eventos (POST /internal/v1/events) ────────────────────────────────────────────────────
+def record_event(envelope: EventEnvelope, principal: Principal) -> dict[str, str]:
+    """Valida el sobre y lo guarda. `source` debe coincidir con el módulo del token de servicio."""
+    if principal.service and envelope.source != principal.service:
+        raise Forbidden(
+            f"El source del evento ({envelope.source}) no coincide con el módulo del token ({principal.service}).",
+            code="EVENT_SOURCE_MISMATCH",
+        )
+    try:
+        uuid.UUID(envelope.eventId)
+    except ValueError:
+        raise BadRequest("eventId debe ser un UUID.", code="EVENT_INVALID") from None
+    if db.session.get(EventLog, envelope.eventId) is None:
+        db.session.add(
+            EventLog(
+                event_id=envelope.eventId,
+                event_type=envelope.eventType,
+                source=envelope.source,
+                envelope=envelope.model_dump(),
+                received_at=now_utc(),
+            )
+        )
         db.session.commit()
-    return _notif_dto(n)
+    return {"eventId": envelope.eventId, "status": "ACCEPTED"}
+
+
+def list_events(event_type: str | None, limit: int) -> list[dict]:
+    stmt = select(EventLog).order_by(EventLog.received_at.desc())
+    if event_type:
+        stmt = stmt.where(EventLog.event_type == event_type)
+    return [e.envelope for e in db.session.scalars(stmt.limit(limit)).all()]

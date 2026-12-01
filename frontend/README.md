@@ -8,7 +8,7 @@ y consume el backend `teacher-service` (y CORE, que en esta entrega simula el mi
 ```bash
 npm install
 npm run dev                                   # http://localhost:5173 (backend en http://localhost:8080)
-BACKEND_URL=http://localhost:8090 npm run dev # si el backend corre en otro puerto
+TEACHER_URL=http://localhost:8081 CORE_URL=http://localhost:8091 npm run dev # si los servicios corren en otros puertos
 npm test                                      # Vitest
 npm run build                                 # build de producción en dist/
 ```
@@ -33,7 +33,7 @@ Rutas: `/login`, `/recuperar-contrasena`, `/`, `/cursos`, `/cursos/:id` (+ `/est
 `/cuenta/cargar-saldo`, `/perfil`.
 
 Proxy (Vite en dev, nginx en Docker): `/api/v1/teacher/*` → backend `/api/v1/*`; `/api/v1/*` y `/.well-known/*` → CORE
-(hoy el simulador del mismo backend). Pasar a CORE real = cambiar el destino del proxy.
+(hoy el servicio externo `mock-core`, también el WebSocket `/socket.io` de notificaciones en tiempo real). Pasar a CORE real = cambiar `CORE_URL`.
 
 ## Diferencias con los mockups (a propósito)
 

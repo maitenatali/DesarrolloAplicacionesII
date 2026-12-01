@@ -3,6 +3,7 @@ import { useDispatch, useSelector, useStore } from 'react-redux';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { refreshSession } from '../api/baseQuery';
 import { checking, sessionEnded } from '../features/auth/authSlice';
+import RealtimeNotifications from './RealtimeNotifications';
 
 /** Al abrir la app intenta recuperar la sesión con la cookie de refresh de CORE. */
 export function useBootstrapSession() {
@@ -22,7 +23,12 @@ export default function RequireAuth() {
   const location = useLocation();
   if (status === 'idle' || status === 'checking') return <div className="boot-screen">Cargando…</div>;
   if (status !== 'authenticated') return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  return <Outlet />;
+  return (
+    <>
+      <RealtimeNotifications />
+      <Outlet />
+    </>
+  );
 }
 
 /** Login y recuperación: si ya hay sesión, ir al inicio. */

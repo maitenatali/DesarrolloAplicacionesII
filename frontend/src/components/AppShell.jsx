@@ -51,7 +51,7 @@ export default function AppShell({ scope, active, children, after, onBalanceClic
   const doLogout = useLogout();
   const { fullName, initials: ini } = useCurrentTeacher();
   const { data: wallet } = useGetWalletQuery();
-  const { data: unread } = useGetUnreadCountQuery(undefined, { pollingInterval: 30000 });
+  const { data: unread } = useGetUnreadCountQuery(); // se actualiza por Socket.IO (RealtimeNotifications), sin polling
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);

@@ -22,8 +22,9 @@ Do NOT re-explore the repo if these docs answer the question.
 
 ## Commands
 - Install: backend `cd backend && python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'` · frontend `cd frontend && npm install`
-- Run all (Docker): `cd backend && cp .env.example .env && make up` → http://localhost:3000
-- Test: backend `cd backend && make test` (needs Docker for testcontainers) · frontend `cd frontend && npm test`
+- Run all (Docker): `cd backend && make up` → http://localhost:3000 (db + mock-core + api + worker + web; `.env` es opcional)
+- Deploy: `docs/RAILWAY.md` (5 servicios: Postgres, mock-core, teacher-service, outbox-worker, web)
+- Test: backend `cd backend && make test` (needs Docker for testcontainers) · mock-core `cd mock-core && pytest` (SQLite) · frontend `cd frontend && npm test`
 - Lint/typecheck: `cd backend && make lint` (ruff + mypy) · frontend `npm run build`
 
 ## Conventions

@@ -14,9 +14,10 @@ COPY --from=build /install /usr/local
 WORKDIR /app
 COPY --chown=app:app app ./app
 COPY --chown=app:app migrations ./migrations
-COPY --chown=app:app wsgi.py ./
+COPY --chown=app:app wsgi.py docker-entrypoint.sh ./
 USER app
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD curl -fsS http://localhost:${PORT:-8080}/api/v1/health || exit 1
-# sync workers: acta generation makes outbound calls, hence the 60 s timeout
-CMD ["gunicorn", "-b", "0.0.0.0:8080", "-w", "3", "--timeout", "60", "wsgi:app"]
+# API: migra (RUN_MIGRATIONS), siembra (RUN_SEED) y levanta gunicorn en $PORT. El worker del outbox pisa el CMD con
+# `flask outbox-worker`.
+CMD ["sh", "./docker-entrypoint.sh"]

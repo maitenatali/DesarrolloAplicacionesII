@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from flask import current_app
-
-from app.errors import AppError, PublishError, UpstreamError
+from app.errors import PublishError, UpstreamError
 
 from .base import NotificationsClient
 from .http import HttpClient
@@ -13,28 +11,17 @@ log = logging.getLogger("app.integrations.notifications")
 
 
 class NotificationsMock(NotificationsClient):
-    """Without CORE: stores the notification in the local CORE simulator (if enabled) so the portal
-    can show it; otherwise only logs it. `sent` keeps every payload for tests."""
+    """Sin CORE (tests y `NOTIFICATIONS_MODE=mock`): solo registra la notificación. `sent` guarda cada payload.
+
+    Para ver notificaciones de verdad en pantalla se usa `NOTIFICATIONS_MODE=live` apuntando a CORE o al servicio
+    `mock-core` (que además las empuja por Socket.IO)."""
 
     def __init__(self) -> None:
         self.sent: list[dict] = []
 
     def create(self, payload: dict) -> None:
         self.sent.append(payload)
-        if not current_app.extensions["settings"].mock_core_enabled:
-            log.info(
-                "mock_notification", extra={"type": payload.get("type"), "userId": payload.get("userId")}
-            )
-            return
-        from app.mock_core.schemas import NotificationCreateRequest
-        from app.mock_core.service import create_notification
-
-        try:
-            create_notification(NotificationCreateRequest.model_validate(payload), commit=False)
-        except AppError as e:
-            if e.code == "NOTIFICATION_ALREADY_EXISTS":
-                return  # idempotent, same as CORE's 409
-            raise PublishError(f"{e.code}: {e.detail}", retryable=False) from e
+        log.info("mock_notification", extra={"type": payload.get("type"), "userId": payload.get("userId")})
 
 
 class NotificationsLive(NotificationsClient):

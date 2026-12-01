@@ -7,7 +7,10 @@ Database source, in order: $TEST_DATABASE_URL -> testcontainers (postgres:16, ne
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
+import jwt as pyjwt
 import pytest
 from flask_migrate import upgrade
 from freezegun import freeze_time
@@ -74,10 +77,7 @@ def app(database_url):
     return application
 
 
-TABLES = (
-    "acta_detalle, acta, calificacion, examen, asistencia, clase, outbox_event, "
-    "mock_core_user, mock_core_session, mock_core_wallet_tx, mock_core_notification"
-)
+TABLES = "acta_detalle, acta, calificacion, examen, asistencia, clase, outbox_event"
 
 
 @pytest.fixture(autouse=True)
@@ -131,25 +131,75 @@ def db_session(app):
         yield db.session
 
 
-# ---------------------------------------------------------------- end-to-end (real JWT, local CORE)
-STUDENT_CLIENT = ("student-service", "student-secret")
+# ---------------------------------------------------------------- end-to-end (JWT RS256 reales)
+# CORE (real o el servicio `mock-core`) vive FUERA de este proceso. Los E2E firman tokens RS256 con una clave de
+# test y el JwtVerifier los valida igual que en producción (firma + exp + iss/aud); solo cambia de dónde sale la
+# clave pública (acá un resolver local, allá el JWKS de CORE). El contrato de CORE se prueba en mock-core/tests.
+STUDENT_SERVICE = {"sub": "student-service", "service": "student"}
+TEACHER_ID = "5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"
+OTHER_TEACHER_ID = "7c2f1a90-3d55-4e21-9b8c-0a1f4d6e2b34"
+STUDENT_ID = "ba310c57-a684-4dbf-a4a4-905fcfbefa08"
+ADMIN_ID = "a0000000-0000-4000-8000-000000000001"
+TEST_KID = "test-core-key"
+
+
+@pytest.fixture(scope="session")
+def core_key():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def mint_token(
+    core_key,
+    *,
+    sub: str,
+    roles: tuple[str, ...] = (),
+    permissions: tuple[str, ...] = (),
+    kind: str = "user",
+    service: str | None = None,
+    ttl: int = 900,
+    typ: str = "access",
+) -> str:
+    """Token con la forma de los que emite CORE (claims de POST /auth/login y /internal/v1/service-auth/token)."""
+    now = datetime.now(UTC)
+    claims = {
+        "iss": "uadenet-core",
+        "aud": "uadenet",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=ttl)).timestamp()),
+        "jti": str(uuid4()),
+        "sub": sub,
+        "kind": kind,
+        "roles": list(roles),
+        "permissions": list(permissions),
+        "status": "ACTIVE",
+        "typ": typ,
+    }
+    if service:
+        claims["service"] = service
+    return pyjwt.encode(claims, core_key, algorithm="RS256", headers={"kid": TEST_KID})
 
 
 @pytest.fixture()
-def e2e_app(app, database_url):
-    """App as it runs in this delivery: RS256 JWTs signed by the local CORE simulator, all modules mocked."""
-    from app.mock_core import keys
-    from app.seed import load_mock_core_seed
+def e2e_app(app, database_url, core_key):
+    """App como corre en producción: AUTH_VERIFIER=jwt, todos los vecinos por sus adaptadores (acá en mock)."""
+    from app.security.verifiers.jwt import JwtVerifier
 
-    keys.reset_cache()
     application = make_app(
         database_url,
         APP_ENV="development",
         AUTH_VERIFIER="jwt",
-        MOCK_CORE_ENABLED="true",
-        MOCK_CORE_SERVICE_CLIENTS=f"{STUDENT_CLIENT[0]}:{STUDENT_CLIENT[1]}",
+        CORE_JWKS_URL="http://core.test/.well-known/jwks.json",
         EVENTS_INLINE_DISPATCH="false",
     )
-    with application.app_context():
-        load_mock_core_seed()
+    public = core_key.public_key()
+    application.extensions["verifier"] = JwtVerifier(
+        "",
+        ("RS256",),
+        "uadenet-core",
+        "uadenet",
+        30,
+        key_resolver=lambda kid: public if kid == TEST_KID else None,
+    )
     return application

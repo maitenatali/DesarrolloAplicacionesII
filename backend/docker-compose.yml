@@ -1,23 +1,95 @@
+# Topología local = la de producción: cada módulo es un servicio aparte y se habla solo por HTTP / Socket.IO.
+#
+#   web (nginx :3000) ──/api/v1/teacher/*──▶ api (teacher-service :8080) ──▶ db (Postgres, schema public)
+#        │                                       │  ▲ JWKS · eventos · notificaciones · GA · Backoffice (HTTP)
+#        └──/api/v1/auth|wallets|notifications, /socket.io──▶ mock-core (:8090) ──▶ db (schema mock_core)
+#
+# mock-core simula CORE + Gestión Académica + Backoffice. Para usar los módulos reales se cambian las URLs de `api`
+# (CORE_BASE_URL, CORE_JWKS_URL, ACADEMIC_BASE_URL, STUDENT_DIRECTORY_BASE_URL) y los secretos; no se toca código.
 services:
   db:
     image: postgres:16
     environment: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: teacher }
     ports: ["5432:5432"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 5s, retries: 10 }
+
+  mock-core:
+    build: ../mock-core
+    environment:
+      DATABASE_URL: "postgresql+psycopg://postgres:postgres@db:5432/teacher"
+      DB_SCHEMA: mock_core                 # schema propio: no mezcla tablas con el teacher-service
+      SERVICE_CLIENTS: "teacher-service:${CORE_SERVICE_CLIENT_SECRET:-teacher-secret}"
+      MOCK_DATASET: "${MOCK_DATASET:-demo}"
+      PORT: "8090"
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["8090:8090"]
+
   api:
     build: .
-    env_file: .env
-    environment: { DATABASE_URL: "postgresql+psycopg://postgres:postgres@db:5432/teacher", MOCK_DATASET: "${MOCK_DATASET:-demo}" }
-    depends_on: { db: { condition: service_healthy } }
-    command: sh -c "flask db upgrade && flask seed && gunicorn -b 0.0.0.0:8080 -w 3 --timeout 60 wsgi:app"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: "postgresql+psycopg://postgres:postgres@db:5432/teacher"
+      MOCK_DATASET: "${MOCK_DATASET:-demo}"
+      RUN_MIGRATIONS: "true"
+      RUN_SEED: "true"
+      # CORE (externo): tokens validados localmente contra su JWKS; eventos y notificaciones por HTTP
+      AUTH_VERIFIER: jwt
+      CORE_BASE_URL: http://mock-core:8090
+      CORE_JWKS_URL: http://mock-core:8090/.well-known/jwks.json
+      CORE_SERVICE_CLIENT_ID: teacher-service
+      CORE_SERVICE_CLIENT_SECRET: "${CORE_SERVICE_CLIENT_SECRET:-teacher-secret}"
+      # Vecinos: Gestión Académica y Backoffice, también por HTTP (token de servicio de CORE)
+      INTEGRATIONS_MODE: live
+      ACADEMIC_MODE: live
+      CORE_EVENTS_MODE: live
+      STUDENT_DIRECTORY_MODE: live
+      NOTIFICATIONS_MODE: live
+      ACADEMIC_BASE_URL: http://mock-core:8090/ga
+      ACADEMIC_AUTH_VERIFIER: service_token
+      STUDENT_DIRECTORY_BASE_URL: http://mock-core:8090/backoffice
+      STUDENT_DIRECTORY_AUTH_VERIFIER: service_token
+      CORE_EVENTS_AUTH_VERIFIER: service_token
+    depends_on:
+      db: { condition: service_healthy }
+      mock-core: { condition: service_healthy }
     ports: ["8080:8080"]
-  outbox-worker:   # run exactly ONE of these
+
+  outbox-worker:   # reintenta eventos/notificaciones que fallaron. Correr UNA sola instancia
     build: .
-    env_file: .env
-    environment: { DATABASE_URL: "postgresql+psycopg://postgres:postgres@db:5432/teacher", MOCK_DATASET: "${MOCK_DATASET:-demo}" }
-    depends_on: { db: { condition: service_healthy } }
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: "postgresql+psycopg://postgres:postgres@db:5432/teacher"
+      MOCK_DATASET: "${MOCK_DATASET:-demo}"
+      AUTH_VERIFIER: jwt
+      CORE_BASE_URL: http://mock-core:8090
+      CORE_JWKS_URL: http://mock-core:8090/.well-known/jwks.json
+      CORE_SERVICE_CLIENT_ID: teacher-service
+      CORE_SERVICE_CLIENT_SECRET: "${CORE_SERVICE_CLIENT_SECRET:-teacher-secret}"
+      INTEGRATIONS_MODE: live
+      ACADEMIC_MODE: live
+      CORE_EVENTS_MODE: live
+      STUDENT_DIRECTORY_MODE: live
+      NOTIFICATIONS_MODE: live
+      ACADEMIC_BASE_URL: http://mock-core:8090/ga
+      ACADEMIC_AUTH_VERIFIER: service_token
+      STUDENT_DIRECTORY_BASE_URL: http://mock-core:8090/backoffice
+      STUDENT_DIRECTORY_AUTH_VERIFIER: service_token
+      CORE_EVENTS_AUTH_VERIFIER: service_token
+    depends_on:
+      api: { condition: service_healthy }   # el api migra la base primero
     command: flask outbox-worker
+    healthcheck: { disable: true }
+
   web:             # frontend React (build + nginx) -> http://localhost:3000
     build: ../frontend
-    depends_on: [api]
+    environment:
+      PORT: "80"
+      TEACHER_SERVICE_URL: http://api:8080
+      CORE_URL: http://mock-core:8090
+      NGINX_RESOLVER: 127.0.0.11
+    depends_on: [api, mock-core]
     ports: ["3000:80"]

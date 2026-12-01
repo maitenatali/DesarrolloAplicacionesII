@@ -1,0 +1,59 @@
+"""Gestión Académica y Backoffice simulados: exigen token de servicio y devuelven el JSON que espera el adaptador live."""
+
+from __future__ import annotations
+
+from .conftest import JUAN, MARIA, bearer, service_token, user_token
+
+GA = "/ga"
+BO = "/backoffice"
+
+
+def test_neighbors_require_a_service_token(client):
+    assert client.get(f"{GA}/planificacion/periodos").status_code == 401
+    user = bearer(user_token(client, "maria.gomez@uade.edu.ar"))
+    assert client.get(f"{GA}/planificacion/periodos", headers=user).status_code == 403
+    assert client.get(f"{BO}/api/v1/users/{JUAN}", headers=user).status_code == 403
+
+
+def test_academic_catalog_and_course_detail(client):
+    h = bearer(service_token(client))
+    periods = client.get(f"{GA}/planificacion/periodos", headers=h).get_json()
+    assert {"id", "anio", "numero", "fechaInicio", "fechaFin"} <= set(periods[0])
+    turns = client.get(f"{GA}/planificacion/turnos-examen", headers=h).get_json()
+    assert {"id", "nombre", "fechaInicio", "inscripcionDesde", "inscripcionHasta"} <= set(turns[0])
+    summaries = client.get(f"{GA}/planificacion/cursos?periodoId=8", headers=h).get_json()
+    assert 42 in [c["id"] for c in summaries]
+    detail = client.get(f"{GA}/planificacion/cursos/42", headers=h).get_json()
+    assert detail["curso"]["asignatura"]["codigo"] == "DDA2"
+    assert MARIA in [d["docenteId"] for d in detail["docentes"]]
+    assert JUAN in [i["alumnoId"] for i in detail["inscripciones"]]
+    assert client.get(f"{GA}/planificacion/cursos/9999", headers=h).get_json()["code"] == "COURSE_NOT_FOUND"
+    pre = client.get(f"{GA}/academica/asignaturas/15/correlatividades", headers=h).get_json()
+    assert {p["tipo"] for p in pre} == {"APROBADA", "REGULAR"}
+
+
+def test_enrollment_result_is_persisted_in_memory(client):
+    h = bearer(service_token(client))
+    body = {"estado": "APROBADO", "notaFinal": 8.0, "fechaResultado": "2026-12-01"}
+    assert (
+        client.put(f"{GA}/planificacion/cursos/42/inscripciones/{JUAN}", json=body, headers=h).status_code
+        == 200
+    )
+    enr = {
+        i["alumnoId"]: i
+        for i in client.get(f"{GA}/planificacion/cursos/42", headers=h).get_json()["inscripciones"]
+    }[JUAN]
+    assert enr["estado"] == "APROBADO" and enr["notaFinal"] == 8.0 and enr["fechaResultado"] == "2026-12-01"
+    missing = client.put(f"{GA}/planificacion/cursos/42/inscripciones/nadie", json=body, headers=h)
+    assert missing.status_code == 404
+    assert (
+        client.put(f"{GA}/planificacion/cursos/42/inscripciones/{JUAN}", json={}, headers=h).status_code
+        == 400
+    )
+
+
+def test_backoffice_user_directory(client):
+    h = bearer(service_token(client))
+    p = client.get(f"{BO}/api/v1/users/{MARIA}", headers=h).get_json()
+    assert p["userId"] == MARIA and p["firstName"] == "María" and p["fileNumber"] == "D-1001"
+    assert client.get(f"{BO}/api/v1/users/no-existe", headers=h).status_code == 404

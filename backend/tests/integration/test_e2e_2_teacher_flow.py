@@ -7,22 +7,15 @@ from __future__ import annotations
 
 from flask import request_started
 
-from tests.conftest import STUDENT_CLIENT
+from tests.conftest import mint_token
 
 JUAN = "ba310c57-a684-4dbf-a4a4-905fcfbefa08"
 LUCAS = "c3a1e0d2-5b6f-4c7a-8d9e-0f1a2b3c4d57"
 ANA = "d4b2f1e3-6c7a-4d8b-9eaf-102b3c4d5e58"
 TEACHER_ID = "5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"
-MOCK_CORE_PREFIXES = (
-    "/api/v1/auth",
-    "/api/v1/wallets",
-    "/api/v1/notifications",
-    "/internal/",
-    "/.well-known",
-)
 
 
-def test_e2e_full_teacher_flow_covers_every_endpoint(e2e_app):
+def test_e2e_full_teacher_flow_covers_every_endpoint(e2e_app, core_key):
     hit: set[tuple[str, str]] = set()
 
     def _record(sender, **_):
@@ -33,7 +26,7 @@ def test_e2e_full_teacher_flow_covers_every_endpoint(e2e_app):
 
     request_started.connect(_record, e2e_app)
     try:
-        _flow(e2e_app)
+        _flow(e2e_app, core_key)
     finally:
         request_started.disconnect(_record, e2e_app)
 
@@ -41,15 +34,14 @@ def test_e2e_full_teacher_flow_covers_every_endpoint(e2e_app):
         (m, r.rule)
         for r in e2e_app.url_map.iter_rules()
         for m in r.methods - {"HEAD", "OPTIONS"}
-        if r.rule.startswith("/api/v1") and not r.rule.startswith(MOCK_CORE_PREFIXES)
+        if r.rule.startswith("/api/v1")
     }
     assert expected - hit == set(), f"endpoints not exercised: {sorted(expected - hit)}"
 
 
-def _flow(app):
+def _flow(app, core_key):
     c = app.test_client()
-    tok = c.post("/api/v1/auth/login", json={"email": "maria.gomez@uade.edu.ar", "password": "Uade2026!"})
-    h = {"Authorization": f"Bearer {tok.get_json()['accessToken']}"}
+    h = {"Authorization": "Bearer " + mint_token(core_key, sub=TEACHER_ID, roles=("TEACHER",))}
 
     def ok(r, status=200):
         assert r.status_code == status, (r.request.method, r.request.path, r.status_code, r.get_json())
@@ -58,7 +50,7 @@ def _flow(app):
     # ── health + identity + catalogs ────────────────────────────────────────────────
     assert ok(c.get("/api/v1/health"))["status"] == "ok"
     ready = ok(c.get("/api/v1/health/ready"))
-    assert ready["migrationHead"] == "0003" and ready["integrations"]["core"] == "mock"
+    assert ready["migrationHead"] == "0004" and ready["integrations"]["core"] == "external"
     assert ok(c.get("/api/v1/me", headers=h))["teacherIds"] == [TEACHER_ID]
     assert ok(c.get("/api/v1/periods", headers=h))[1]["label"] == "2° Cuatrimestre 2026"
     assert ok(c.get("/api/v1/exam-turns", headers=h))[0]["name"] == "Turno final diciembre"
@@ -233,13 +225,10 @@ def _flow(app):
     assert annulled["status"] == "ANULADA"
 
     # ── results for the Student Portal (service token) ───────────────────────────────
-    svc = ok(
-        c.post(
-            "/internal/v1/service-auth/token",
-            json={"clientId": STUDENT_CLIENT[0], "clientSecret": STUDENT_CLIENT[1]},
-        )
-    )
-    sh = {"Authorization": f"Bearer {svc['accessToken']}"}
+    sh = {
+        "Authorization": "Bearer "
+        + mint_token(core_key, sub="student-service", kind="service", service="student")
+    }
     mine = ok(c.get(f"/api/v1/students/{JUAN}/results", headers=sh))
     assert mine[0]["result"] == "APROBADO" and mine[0]["grade"] == 8.0
     assert len(ok(c.get("/api/v1/courses/42/results", headers=sh))) == 3
@@ -257,3 +246,5 @@ def _flow(app):
     assert (
         purchases[0]["total"] == "2400.00" and purchases[0]["items"][0]["productName"] == "Cuaderno A4 UADE"
     )
+    # las compras se abonan solo con saldo institucional: el contrato lo dice explícito y no hay otro medio
+    assert {p["paymentMethod"] for p in purchases} == {"INSTITUTIONAL_BALANCE"}

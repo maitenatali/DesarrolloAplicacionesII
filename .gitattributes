@@ -1,0 +1,4 @@
+# Scripts y archivos que corren dentro de contenedores Linux: siempre LF (con CRLF, sh falla al arrancar)
+*.sh text eol=lf
+*.template text eol=lf
+Dockerfile text eol=lf

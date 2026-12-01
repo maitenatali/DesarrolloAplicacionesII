@@ -117,7 +117,7 @@ def build_integrations(cfg: Settings) -> Integrations:
             "studentDirectory": cfg.student_directory_mode,
             "notifications": cfg.notifications_mode,
             "campus": "mock",  # TODO(Eventos/Comedor/Tienda): live adapters when modules are connected
-            "core": "mock" if cfg.mock_core_enabled else "external",
+            "core": "external",  # CORE (real o el servicio mock-core) siempre se consume por HTTP
         },
         notifications,
         CampusMock(),

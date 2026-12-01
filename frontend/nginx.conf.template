@@ -1,0 +1,67 @@
+# Gateway del front. Sirve el build de React y reenvía las llamadas a los servicios (el navegador solo habla con este origen,
+# así la cookie httpOnly de refresh y el WebSocket funcionan sin CORS). Las variables se completan al arrancar (envsubst):
+#   PORT                 puerto donde escucha nginx (Railway lo inyecta; en Docker local 80)
+#   TEACHER_SERVICE_URL  teacher-service. Local: http://api:8080 · Railway: http://<servicio>.railway.internal:<puerto>
+#   CORE_URL             CORE o mock-core (auth, wallet, notificaciones, JWKS y Socket.IO). Local: http://mock-core:8090
+#   NGINX_RESOLVER       DNS. Docker: 127.0.0.11 · Railway (red privada IPv6): [fd12::10]
+# Se resuelve el DNS en cada request (variable + resolver): nginx arranca aunque un servicio todavía no esté arriba.
+
+map $http_upgrade $connection_upgrade {
+  default upgrade;
+  ''      close;
+}
+
+server {
+  listen ${PORT};
+  root /usr/share/nginx/html;
+  resolver ${NGINX_RESOLVER} valid=10s;
+  set $teacher_upstream "${TEACHER_SERVICE_URL}";
+  set $core_upstream "${CORE_URL}";
+
+  proxy_set_header Host $proxy_host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+  proxy_ssl_server_name on;
+
+  # Healthcheck del propio front (Railway / Docker)
+  location = /healthz {
+    access_log off;
+    default_type text/plain;
+    return 200 'ok';
+  }
+
+  # Portal Docente: /api/v1/teacher/* -> teacher-service /api/v1/*   (en el ecosistema real lo hace el gateway de CORE)
+  location /api/v1/teacher/ {
+    rewrite ^/api/v1/teacher/(.*)$ /api/v1/$1 break;
+    proxy_pass $teacher_upstream;
+  }
+
+  # CORE: auth, wallet, notificaciones, JWKS
+  location /api/v1/ {
+    proxy_pass $core_upstream;
+  }
+  location /.well-known/ {
+    proxy_pass $core_upstream;
+  }
+
+  # CORE: notificaciones en tiempo real (Socket.IO sobre WebSocket).
+  # Socket.IO rechaza (400) el handshake si el Origin del navegador no coincide con el Host que recibe: acá se conserva el
+  # Host público ($http_host, con puerto) y el protocolo original, no el del upstream.
+  location /socket.io/ {
+    proxy_pass $core_upstream;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+  }
+
+  # SPA: cualquier otra ruta la resuelve React Router
+  location / {
+    try_files $uri /index.html;
+  }
+}

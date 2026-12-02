@@ -56,6 +56,14 @@ class HttpClient:
         template: str | None = None,
     ) -> requests.Response:
         """Returns the response for any status < 500 (callers interpret 4xx). 5xx/timeouts raise UpstreamError."""
+        if not self.base_url:
+            # El servicio arranca aunque falte la URL de un vecino: solo falla (503) lo que lo necesita.
+            raise UpstreamError(
+                self.module,
+                f"El módulo {self.module} todavía no está configurado en este entorno.",
+                status=503,
+                code="UPSTREAM_NOT_CONFIGURED",
+            )
         url = f"{self.base_url}{path}"
         for attempt in (1, 2):
             headers = {"Accept": "application/json", **self.auth.headers()}

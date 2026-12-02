@@ -74,6 +74,8 @@ class UpstreamError(AppError):
         if status == 504:
             self.title = "Gateway Timeout"
             self.code = code or "UPSTREAM_TIMEOUT"
+        elif status == 503:
+            self.title = "Service Unavailable"
 
 
 class CourseNotFound(NotFound):

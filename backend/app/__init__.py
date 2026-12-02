@@ -91,6 +91,12 @@ def create_app(
     from app.cli import register_cli
 
     register_cli(app)
+    missing = cfg.unconfigured_integrations()
+    if missing:
+        getLogger("app").warning(
+            "integrations_not_configured: %s (los endpoints que las usan responden 503 hasta cargarlas)",
+            ", ".join(missing),
+        )
     if cfg.gateway_hmac_enabled:
         getLogger("app").warning("gateway_hmac_enabled_but_verify_not_implemented")
     return app

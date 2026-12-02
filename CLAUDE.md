@@ -13,7 +13,7 @@ Módulo 2 "Portal del Docente". Repo = `backend/` (Flask, este servicio `teacher
   (`/backoffice`). El teacher-service lo usa con sus adaptadores *live*: pasar a los módulos reales = cambiar URLs y secretos.
 - NUNCA volver a meter un simulador dentro del teacher-service. Lo único aún en proceso es `campus_mock`
   (Eventos/Comedor/Tienda: en el ecosistema real llegan por eventos de CORE, contrato todavía abierto; `TODO(Eventos/Comedor/Tienda)`).
-- Conexiones reales ya cableadas (swaggers en `docs/RAILWAY.md` §8): CORE, Backoffice (`STUDENT_DIRECTORY_*`), Tienda (`STORE_MODE=live`, token del usuario).
+- Conexiones reales ya cableadas (swaggers y variables en `docs/RAILWAY.md`; el deploy en Railway NO usa `mock-core`, solo se usa en local): CORE, Backoffice (`STUDENT_DIRECTORY_*`), Tienda (`STORE_MODE=live`, token del usuario).
   GA sigue sin contrato real (usar mock-core). Swagger propio en `/docs` (`backend/app/routes/docs.py`, también vía nginx).
 - Notificaciones en tiempo real por Socket.IO (namespace `/notifications`); prohibido volver a polling.
 - Las compras se abonan ÚNICAMENTE con saldo institucional (`paymentMethod=INSTITUTIONAL_BALANCE`); la tarjeta existe solo al cargar saldo.

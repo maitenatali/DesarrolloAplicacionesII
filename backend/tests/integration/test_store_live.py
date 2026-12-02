@@ -89,10 +89,26 @@ def test_store_live_is_wired_by_config(database_url):
     live = make_app(database_url, STORE_MODE="live", STORE_BASE_URL=BASE)
     integ = live.extensions["integrations"]
     assert isinstance(integ.campus, StoreLive) and integ.modes["campus"] == "store:live"
-    from app.config import ConfigError
+    # sin STORE_BASE_URL el servicio arranca igual; solo "Mis compras" responde 503
+    no_url = make_app(database_url, STORE_MODE="live")
+    with no_url.app_context(), pytest.raises(UpstreamError) as e:
+        no_url.extensions["integrations"].campus.list_purchases("u1")
+    assert e.value.status == 503 and e.value.code == "UPSTREAM_NOT_CONFIGURED"
 
-    with pytest.raises(ConfigError, match="STORE_BASE_URL"):
-        make_app(database_url, STORE_MODE="live")
+
+def test_service_boots_and_answers_with_neighbors_not_configured(database_url):
+    """Sin variables de los otros módulos: /health ok, /health/ready lo informa y los endpoints que dependen de
+    un vecino devuelven problem+json 503 (no 500 ni caída del proceso)."""
+    from tests.helpers import as_teacher
+
+    app = make_app(database_url, INTEGRATIONS_MODE="live", STORE_MODE="live")
+    c = app.test_client()
+    assert c.get("/api/v1/health").status_code == 200
+    ready = c.get("/api/v1/health/ready").get_json()
+    assert ready["integrations"]["missing:ACADEMIC_BASE_URL"] == "sin configurar"
+    r = c.get("/api/v1/courses", headers=as_teacher())
+    assert r.status_code == 503 and r.mimetype == "application/problem+json"
+    assert r.get_json()["code"] == "UPSTREAM_NOT_CONFIGURED"
 
 
 def test_directory_path_prefix_supports_backoffice_direct_and_gateway(database_url):

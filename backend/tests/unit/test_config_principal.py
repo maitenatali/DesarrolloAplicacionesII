@@ -18,10 +18,13 @@ def test_config_lists_all_problems_at_once():
     )
 
 
-def test_live_mode_requires_urls():
-    with pytest.raises(ConfigError) as e:
-        Settings.from_env(environ={"DATABASE_URL": "x", "INTEGRATIONS_MODE": "live"})
-    assert "ACADEMIC_BASE_URL" in str(e.value)
+def test_live_mode_boots_without_neighbor_urls_and_reports_what_is_missing():
+    s = Settings.from_env(environ={"DATABASE_URL": "x", "INTEGRATIONS_MODE": "live", "STORE_MODE": "live"})
+    missing = s.unconfigured_integrations()
+    assert "ACADEMIC_BASE_URL" in missing and "STUDENT_DIRECTORY_BASE_URL" in missing
+    assert "STORE_BASE_URL" in missing and any(m.startswith("CORE_SERVICE_CLIENT") for m in missing)
+    # el JWKS se deduce de CORE_BASE_URL
+    assert s.core_jwks_url == f"{s.core_base_url}/.well-known/jwks.json"
 
 
 def test_per_integration_override():

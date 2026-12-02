@@ -44,6 +44,13 @@ class TokenProvider:
 
     def _fetch(self) -> tuple[str, float]:
         # TODO(CORE): confirm exact request/response field names against CORE's /docs-json.
+        if not self._id or not self._secret:
+            raise UpstreamError(
+                "core",
+                "Faltan las credenciales de servicio de CORE (CORE_SERVICE_CLIENT_ID / CORE_SERVICE_CLIENT_SECRET).",
+                status=503,
+                code="UPSTREAM_NOT_CONFIGURED",
+            )
         try:
             resp = self._session.post(
                 self._url, json={"clientId": self._id, "clientSecret": self._secret}, timeout=self._timeout

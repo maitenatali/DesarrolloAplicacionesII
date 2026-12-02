@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -122,6 +122,25 @@ class Settings:
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    def unconfigured_integrations(self) -> list[str]:
+        """Variables de vecinos que faltan. El servicio arranca igual: lo que las necesita responde 503
+        (UPSTREAM_NOT_CONFIGURED) hasta que se carguen; el resto de los endpoints funciona normal."""
+        missing: list[str] = []
+        if self.academic_mode == "live" and not self.academic_base_url:
+            missing.append("ACADEMIC_BASE_URL")
+        if self.student_directory_mode == "live" and not self.student_directory_base_url:
+            missing.append("STUDENT_DIRECTORY_BASE_URL")
+        if self.store_mode == "live" and not self.store_base_url:
+            missing.append("STORE_BASE_URL")
+        if "live" in (
+            self.academic_mode,
+            self.core_events_mode,
+            self.student_directory_mode,
+            self.notifications_mode,
+        ) and not (self.core_service_client_id and self.core_service_client_secret):
+            missing.append("CORE_SERVICE_CLIENT_ID/CORE_SERVICE_CLIENT_SECRET")
+        return missing
 
     def as_flask_config(self) -> dict[str, Any]:
         return {
@@ -284,22 +303,10 @@ class Settings:
         )
         if not settings.database_url:
             problems.append("DATABASE_URL is required")
-        for name, m, mode_ in (
-            ("ACADEMIC_BASE_URL", settings.academic_base_url, settings.academic_mode),
-            (
-                "STUDENT_DIRECTORY_BASE_URL",
-                settings.student_directory_base_url,
-                settings.student_directory_mode,
-            ),
-        ):
-            if mode_ == "live" and not m:
-                problems.append(f"{name} is required when its mode is live")
-        if settings.store_mode == "live" and not settings.store_base_url:
-            problems.append("STORE_BASE_URL is required when STORE_MODE=live")
+        # Las URLs de los vecinos NO son obligatorias para arrancar (ver unconfigured_integrations()).
+        # El JWKS de CORE se deduce de CORE_BASE_URL si no se define.
         if settings.auth_verifier == "jwt" and not settings.core_jwks_url:
-            problems.append(
-                "CORE_JWKS_URL is required when AUTH_VERIFIER=jwt (e.g. <CORE>/.well-known/jwks.json)"
-            )
+            settings = replace(settings, core_jwks_url=f"{settings.core_base_url}/.well-known/jwks.json")
         if problems:
             raise ConfigError(problems)
         return settings

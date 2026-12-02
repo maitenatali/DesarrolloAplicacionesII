@@ -32,7 +32,9 @@ def health():
 @bp.get("/health/ready")
 @spec.validate(resp=resp(HTTP_200=ReadyDto, HTTP_503=HealthDto), tags=["Health"])
 def ready():
-    modes = current_app.extensions["integrations"].modes
+    modes = dict(current_app.extensions["integrations"].modes)
+    for name in current_app.extensions["settings"].unconfigured_integrations():
+        modes[f"missing:{name}"] = "sin configurar"
     try:
         db.session.execute(text("select 1"))
         head = db.session.scalar(text("select version_num from alembic_version"))

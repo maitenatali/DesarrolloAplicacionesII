@@ -55,7 +55,9 @@ def test_service_token_and_internal_routes_need_it(client):
     )
     svc = service_token(client, STUDENT_CLIENT)
     claims = pyjwt.decode(svc, options={"verify_signature": False})
-    assert claims["kind"] == "service" and claims["service"] == "student"
+    # forma real de CORE: sin `kind`, sub=service:<módulo>, roles vacíos
+    assert "kind" not in claims and claims["service"] == "student" and claims["sub"] == "service:student"
+    assert claims["roles"] == []
     user = login(client, "juan.perez@uade.edu.ar").get_json()["accessToken"]
     note = {
         "userId": JUAN,

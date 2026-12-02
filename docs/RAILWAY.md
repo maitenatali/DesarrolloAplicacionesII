@@ -147,6 +147,8 @@ DOCS_API_BASE=/api/v1/teacher
 | `CORE_SERVICE_CLIENT_*` | Credenciales de servicio que entrega CORE. Con ellas se obtiene un token de servicio (`sub=service:teacher`, claim `service`) |
 | `JWT_ISSUER` / `JWT_AUDIENCE` | Se exige que coincidan con los claims `iss`/`aud` del token. El `iss` de CORE es su URL (es el default). Vacío = no se valida |
 | `LOG_LEVEL` | `INFO` es seguro desde el fix de I-13 (antes cualquier llamada saliente daba 500 con INFO) |
+| `CORE_EVENT_CATALOG` | Tipos de evento que se publican (default: `teacher.exam-result.published.v1,teacher.attendance.recorded.v1`, los del catálogo de CORE). Sumar uno cuando CORE lo catalogue |
+| `GRADE_DIRECT_NOTIFICATION` | `false` (default): el aviso de nota lo arma CORE con el evento. `true` además lo manda por `POST /internal/v1/notifications` (necesita `notifications:write` y duplica el aviso) |
 | `STUDENT_DIRECTORY_PATH_PREFIX` | `/internal/v1` (default). Por `/api/v1`, directo o por el gateway, Backoffice responde 403 a un token de servicio |
 | `INTEGRATIONS_MODE=live` | GA, Backoffice, eventos y notificaciones por HTTP |
 | `ACADEMIC_AUTH_VERIFIER=user_token` | GA se llama con el JWT del docente logueado; los cursos que no dicta (403) se saltean. Sin request (worker), usa el token de servicio |

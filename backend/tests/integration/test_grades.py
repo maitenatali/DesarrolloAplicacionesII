@@ -18,7 +18,7 @@ def grade_events(db_session):
     return [
         e
         for e in db_session.scalars(select(OutboxEvent)).all()
-        if e.event_type == "teacher.grade-published.v1"
+        if e.event_type == "teacher.exam-result.published.v1"
     ]
 
 
@@ -74,10 +74,14 @@ def test_upsert_update_and_resend_emit_events_only_on_change(client, seeded, db_
     )
     assert r.status_code == 200 and r.get_json()["saved"] == 2 and r.get_json()["cleared"] == 0
     assert len(grade_events(db_session)) == n0 + 1
-    ev = grade_events(db_session)[-1].payload["data"]
-    assert ev["grades"] == [
-        {"studentId": "ba310c57-a684-4dbf-a4a4-905fcfbefa08", "grade": 8.5, "status": "APROBADO"}
-    ]  # absent not published
+    ev = grade_events(db_session)[-1].payload["data"]  # un evento por alumno; el ausente no se publica
+    assert (ev["studentId"], ev["subjectId"], ev["grade"], ev["result"]) == (
+        "ba310c57-a684-4dbf-a4a4-905fcfbefa08",
+        15,
+        8.5,
+        "APROBADO",
+    )
+    assert ev["publishedAt"].endswith("Z") and ev["examId"] == eid
     put(
         client, eid, [{"studentId": "ba310c57-a684-4dbf-a4a4-905fcfbefa08", "grade": 9, "absent": False}]
     )  # changed

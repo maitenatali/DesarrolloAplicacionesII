@@ -297,7 +297,45 @@ def test_inline_dispatch_after_response(database_url):
     assert r.status_code == 201
     r.close()  # triggers call_on_close
     with app.app_context():
-        assert [x.status for x in _rows()] == ["SENT"]
+        assert {x.status for x in _rows()} == {"SENT"}  # un evento por alumno, todos enviados
+
+
+def test_only_cataloged_events_are_enqueued_by_default(database_url):
+    """I-02/I-03: CORE rechaza con 400 los tipos fuera de su catálogo; por defecto no se encolan."""
+    from app.config import Settings
+
+    app = make_app(database_url, CORE_EVENT_CATALOG=",".join(Settings.core_event_catalog))
+    with app.app_context():
+        db.session.execute(text("truncate outbox_event"))
+        for event_type in ("teacher.exam-created.v1", "teacher.exam-result.published.v1"):
+            event_service.enqueue(
+                db.session, event_type, "exam/1", {}, "5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"
+            )
+        db.session.commit()
+        assert [r.event_type for r in _rows()] == ["teacher.exam-result.published.v1"]
+        assert set(Settings.core_event_catalog) == {
+            "teacher.exam-result.published.v1",
+            "teacher.attendance.recorded.v1",
+        }
+
+
+def test_grade_direct_notification_is_opt_in(database_url, seeded):
+    """I-01: con GRADE_DIRECT_NOTIFICATION=true también sale el aviso por POST /internal/v1/notifications."""
+    app = make_app(database_url, GRADE_DIRECT_NOTIFICATION="true")
+    c = app.test_client()
+    eid = next(
+        e["id"]
+        for e in c.get("/api/v1/courses/42/exams", headers=as_teacher()).get_json()
+        if e["type"] == "PARCIAL_2"
+    )
+    body = {"entries": [{"studentId": "ba310c57-a684-4dbf-a4a4-905fcfbefa08", "grade": 7, "absent": False}]}
+    assert c.put(f"/api/v1/courses/42/exams/{eid}/grades", json=body, headers=as_teacher()).status_code == 200
+    with app.app_context():
+        kinds = sorted((r.kind, r.event_type) for r in _rows())
+    assert kinds == [
+        ("EVENT", "teacher.exam-result.published.v1"),
+        ("NOTIFICATION", "TEACHER_EXAM_RESULT_PUBLISHED"),
+    ]
 
 
 def test_outbox_prune(app):

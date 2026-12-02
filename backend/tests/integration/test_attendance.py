@@ -36,7 +36,9 @@ def test_put_creates_then_replaces(client, db_session):
     clase = db_session.scalar(select(Clase))
     assert clase.creado_por == "5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"
     assert len(db_session.scalars(select(Asistencia)).all()) == 3  # no leftovers
-    assert len(outbox(db_session, "teacher.attendance-recorded.v1")) == 2
+    assert (
+        len(outbox(db_session, "teacher.attendance.recorded.v1")) == 6
+    )  # 2 PUT x 3 alumnos (uno por alumno)
 
 
 def test_event_payload(client, db_session):
@@ -51,12 +53,18 @@ def test_event_payload(client, db_session):
             }
         ),
     )
-    ev = outbox(db_session)[0].payload
-    assert (
-        ev["eventType"] == "teacher.attendance-recorded.v1"
-        and ev["subject"] == "course/42/attendance/2026-10-12"
-    )
-    assert ev["data"]["counts"] == {"present": 1, "absent": 1, "justified": 1}
+    events = {e.payload["data"]["studentId"]: e.payload for e in outbox(db_session)}
+    assert {sid: e["data"]["present"] for sid, e in events.items()} == {
+        "ba310c57-a684-4dbf-a4a4-905fcfbefa08": True,
+        "c3a1e0d2-5b6f-4c7a-8d9e-0f1a2b3c4d57": False,
+        "d4b2f1e3-6c7a-4d8b-9eaf-102b3c4d5e58": False,  # JUSTIFICADO no es presente
+    }
+    ev = events["ba310c57-a684-4dbf-a4a4-905fcfbefa08"]
+    assert ev["eventType"] == "teacher.attendance.recorded.v1"
+    assert ev["subject"] == "course/42/attendance/2026-10-12/student/ba310c57-a684-4dbf-a4a4-905fcfbefa08"
+    assert {"studentId", "classDate", "present"} <= set(ev["data"]) and ev["data"][
+        "classDate"
+    ] == "2026-10-12"
     assert (
         ev["source"] == "teacher"
         and ev["actor"]["id"] == "5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"

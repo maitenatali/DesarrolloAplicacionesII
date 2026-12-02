@@ -45,6 +45,10 @@ def enqueue(
     actor_id: str,
     correlation_id: str | None = None,
 ) -> None:
+    if event_type not in current_app.extensions["settings"].core_event_catalog:
+        # TODO(CORE): tipo fuera del catálogo; CORE lo rechazaría (400). Se habilita sumándolo a CORE_EVENT_CATALOG.
+        log.info("event_not_cataloged", extra={"eventType": event_type, "subject": subject})
+        return
     if correlation_id is None and has_request_context():
         correlation_id = getattr(g, "correlation_id", None)
     env = build_envelope(event_type, subject, data, actor_id, correlation_id)

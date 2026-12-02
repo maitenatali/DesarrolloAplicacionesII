@@ -9,6 +9,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.constants import CORE_EVENT_CATALOG
+
 
 class ConfigError(Exception):
     def __init__(self, problems: list[str]):
@@ -115,6 +117,11 @@ class Settings:
     outbox_batch_size: int = 20
     outbox_max_attempts: int = 10
     events_inline_dispatch: bool = True
+    # Tipos de evento que CORE tiene catalogados: solo esos se encolan (el resto CORE los rechaza con 400).
+    core_event_catalog: tuple[str, ...] = CORE_EVENT_CATALOG
+    # Aviso de nota publicada: CORE lo arma a partir del evento teacher.exam-result.published.v1. El aviso
+    # directo (POST /internal/v1/notifications) duplicaría el aviso y hoy da 403 (falta notifications:write).
+    grade_direct_notification: bool = False
 
     @property
     def tz(self) -> ZoneInfo:
@@ -303,6 +310,8 @@ class Settings:
             outbox_batch_size=i("OUTBOX_BATCH_SIZE", 20),
             outbox_max_attempts=i("OUTBOX_MAX_ATTEMPTS", 10),
             events_inline_dispatch=b("EVENTS_INLINE_DISPATCH", True),
+            core_event_catalog=c("CORE_EVENT_CATALOG", CORE_EVENT_CATALOG),
+            grade_direct_notification=b("GRADE_DIRECT_NOTIFICATION", False),
         )
         if not settings.database_url:
             problems.append("DATABASE_URL is required")

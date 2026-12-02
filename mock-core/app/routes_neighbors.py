@@ -6,7 +6,8 @@ así que los problemas de contrato aparecen ahora y no el día de la integració
   Gestión Académica: /ga/planificacion/...  /ga/academica/...   (ACADEMIC_BASE_URL = <mock-core>/ga)
   Backoffice:        /backoffice/internal/v1/users/{userId}       (STUDENT_DIRECTORY_BASE_URL = <mock-core>/backoffice)
 
-Ambos exigen un token de servicio de CORE (kind=service), como en el ecosistema real.
+Ambos exigen un token de servicio de este CORE simulado (claim `service`). OJO: en el ecosistema real M9 NO acepta
+tokens de servicio en /api/v1/** (el teacher-service lo llama con el JWT del docente por el gateway de CORE).
 El estado de las inscripciones vive en memoria: un reinicio del mock-core vuelve a los datos de ejemplo.
 """
 

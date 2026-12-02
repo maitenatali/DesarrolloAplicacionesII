@@ -17,6 +17,7 @@ from freezegun import freeze_time
 from sqlalchemy import text
 
 from app import MIGRATIONS_DIR, create_app
+from app.constants import EVENT_TYPES
 from app.extensions import db
 from app.integrations.factory import build_integrations
 
@@ -65,7 +66,13 @@ def database_url(tmp_path_factory):
 
 
 def make_app(database_url: str, **env: str):
-    environ = {"DATABASE_URL": database_url, "SERVICE_TOKENS": f"{SERVICE_TOKEN},svc-token-2", **env}
+    environ = {
+        "DATABASE_URL": database_url,
+        "SERVICE_TOKENS": f"{SERVICE_TOKEN},svc-token-2",
+        # los tests cubren también los eventos que CORE todavía no cataloga (en producción no se encolan)
+        "CORE_EVENT_CATALOG": ",".join(vars(EVENT_TYPES).values()),
+        **env,
+    }
     return create_app("test", environ)
 
 

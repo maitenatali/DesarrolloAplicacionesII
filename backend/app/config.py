@@ -55,7 +55,7 @@ class Settings:
     service_tokens: tuple[str, ...] = ()
     core_jwks_url: str = ""
     jwt_algorithms: tuple[str, ...] = ("RS256",)
-    jwt_issuer: str = "uadenet-core"
+    jwt_issuer: str = "https://core-api-production-e458.up.railway.app"  # `iss` con el que firma CORE
     jwt_audience: str = "uadenet"
     jwt_leeway_seconds: int = 30
     teacher_roles: tuple[str, ...] = ("TEACHER",)
@@ -90,8 +90,9 @@ class Settings:
     academic_base_url: str = ""
     academic_supports_teacher_filter: bool = False
     student_directory_base_url: str = ""
-    # Backoffice directo: <BASE>/api/v1/users/{id}. Por el gateway de CORE: BASE=<core>/api/v1/backoffice y prefijo vacío.
-    student_directory_path_prefix: str = "/api/v1"
+    # Backoffice: <BASE>/internal/v1/users/{id}, la ruta que acepta el token de servicio (permiso backoffice:people:read).
+    # Por /api/v1 (directo o por el gateway de CORE) Backoffice responde 403 a un token de servicio.
+    student_directory_path_prefix: str = "/internal/v1"
     store_mode: str = "mock"  # Tienda del Campus (historial de compras); eventos/comedor siguen simulados
     store_base_url: str = ""
     docs_api_base: str = (
@@ -281,7 +282,7 @@ class Settings:
             academic_base_url=s("ACADEMIC_BASE_URL").rstrip("/"),
             academic_supports_teacher_filter=b("ACADEMIC_SUPPORTS_TEACHER_FILTER", False),
             student_directory_base_url=s("STUDENT_DIRECTORY_BASE_URL").rstrip("/"),
-            student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/api/v1"),
+            student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/internal/v1"),
             store_mode=choice("STORE_MODE", "mock", ("mock", "live")),
             store_base_url=s("STORE_BASE_URL").rstrip("/"),
             docs_api_base=_prefix(env, "DOCS_API_BASE", "/api/v1") or "/api/v1",

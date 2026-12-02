@@ -12,7 +12,7 @@ def test_neighbors_require_a_service_token(client):
     assert client.get(f"{GA}/planificacion/periodos").status_code == 401
     user = bearer(user_token(client, "maria.gomez@uade.edu.ar"))
     assert client.get(f"{GA}/planificacion/periodos", headers=user).status_code == 403
-    assert client.get(f"{BO}/api/v1/users/{JUAN}", headers=user).status_code == 403
+    assert client.get(f"{BO}/internal/v1/users/{JUAN}", headers=user).status_code == 403
 
 
 def test_academic_catalog_and_course_detail(client):
@@ -54,9 +54,9 @@ def test_enrollment_result_is_persisted_in_memory(client):
 
 def test_backoffice_user_directory(client):
     h = bearer(service_token(client))
-    p = client.get(f"{BO}/api/v1/users/{MARIA}", headers=h).get_json()
+    p = client.get(f"{BO}/internal/v1/users/{MARIA}", headers=h).get_json()
     assert p["userId"] == MARIA and p["firstName"] == "María" and p["fileNumber"] == "D-1001"
-    assert client.get(f"{BO}/api/v1/users/no-existe", headers=h).status_code == 404
+    assert client.get(f"{BO}/internal/v1/users/no-existe", headers=h).status_code == 404
 
 
 def test_neighbors_can_run_open_for_a_real_core(tmp_path):
@@ -70,5 +70,5 @@ def test_neighbors_can_run_open_for_a_real_core(tmp_path):
     )
     c = create_app(cfg).test_client()
     assert c.get(f"{GA}/planificacion/periodos").status_code == 200
-    assert c.get(f"{BO}/api/v1/users/{JUAN}").status_code == 200
+    assert c.get(f"{BO}/internal/v1/users/{JUAN}").status_code == 200
     assert c.get("/api/v1/wallets/me").status_code == 401  # CORE sigue protegido

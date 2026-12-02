@@ -4,7 +4,7 @@ El teacher-service los consume con sus adaptadores *live* (los mismos que usará
 así que los problemas de contrato aparecen ahora y no el día de la integración.
 
   Gestión Académica: /ga/planificacion/...  /ga/academica/...   (ACADEMIC_BASE_URL = <mock-core>/ga)
-  Backoffice:        /backoffice/api/v1/users/{userId}            (STUDENT_DIRECTORY_BASE_URL = <mock-core>/backoffice)
+  Backoffice:        /backoffice/internal/v1/users/{userId}       (STUDENT_DIRECTORY_BASE_URL = <mock-core>/backoffice)
 
 Ambos exigen un token de servicio de CORE (kind=service), como en el ecosistema real.
 El estado de las inscripciones vive en memoria: un reinicio del mock-core vuelve a los datos de ejemplo.
@@ -227,7 +227,7 @@ def update_enrollment(course_id: int, student_id: str):
 
 
 # ── Backoffice: directorio de usuarios ─────────────────────────────────────────────────────
-@backoffice.get("/api/v1/users/<string:user_id>")
+@backoffice.get("/internal/v1/users/<string:user_id>")  # Backoffice real: la ruta que acepta tokens de servicio
 @neighbors_auth
 def user(user_id: str):
     p = state().profiles.get(user_id)

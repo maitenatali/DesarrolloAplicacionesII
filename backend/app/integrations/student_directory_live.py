@@ -12,13 +12,14 @@ from .http import HttpClient
 class StudentDirectoryLive(StudentDirectoryClient):
     """Backoffice user directory (module 8): GET {BACKOFFICE}{prefix}/users/{userId}, service token.
 
-    Backend directo (swagger de Backoffice, servers[2]): BASE=https://backend-production-e464.up.railway.app, prefijo /api/v1.
+    Prefijo /internal/v1: es la única ruta de Backoffice que acepta un token de servicio de CORE
+    (teacher-service tiene backoffice:people:read). En /api/v1/** Backoffice responde 403 a los tokens de servicio.
 
     Response: {userId, email, firstName, lastName, documentId, fileNumber, roles, status, siteId, careerId}.
     Backoffice has no batch-by-ids endpoint, so ids are fetched in parallel; 404 = unknown id (absent).
     """
 
-    def __init__(self, http: HttpClient, concurrency: int = 6, path_prefix: str = "/api/v1"):
+    def __init__(self, http: HttpClient, concurrency: int = 6, path_prefix: str = "/internal/v1"):
         self.http = http
         self.concurrency = concurrency
         self.path_prefix = path_prefix

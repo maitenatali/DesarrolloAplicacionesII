@@ -114,7 +114,7 @@ def test_service_boots_and_answers_with_neighbors_not_configured(database_url):
 def test_directory_path_prefix_supports_backoffice_direct_and_gateway(database_url):
     base = {"STUDENT_DIRECTORY_MODE": "live", "STUDENT_DIRECTORY_BASE_URL": "https://bo.test"}
     direct = make_app(database_url, **base).extensions["integrations"].directory
-    assert direct.path_prefix == "/api/v1"
+    assert direct.path_prefix == "/internal/v1"  # la única ruta de Backoffice que acepta tokens de servicio
     gw = make_app(database_url, STUDENT_DIRECTORY_PATH_PREFIX="", **base).extensions["integrations"].directory
     assert gw.path_prefix == ""
     with requests_mock.Mocker() as m:

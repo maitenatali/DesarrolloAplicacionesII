@@ -77,7 +77,8 @@ class HttpClient:
             except requests.RequestException as e:
                 log.warning(
                     "upstream_unreachable",
-                    extra={"module": self.module, "method": method, "path": template or path},
+                    # "module" es un atributo reservado de LogRecord (KeyError → 500): usar "upstream".
+                    extra={"upstream": self.module, "method": method, "path": template or path},
                 )
                 raise UpstreamError(
                     self.module,
@@ -88,7 +89,7 @@ class HttpClient:
             log.info(
                 "upstream_call",
                 extra={
-                    "module": self.module,
+                    "upstream": self.module,
                     "method": method,
                     "path": template or path,
                     "upstreamStatus": resp.status_code,

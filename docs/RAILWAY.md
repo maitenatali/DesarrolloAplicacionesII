@@ -107,8 +107,9 @@ CORE_BASE_URL=https://core-api-production-e458.up.railway.app
 CORE_JWKS_URL=${{CORE_BASE_URL}}/.well-known/jwks.json
 CORE_SERVICE_CLIENT_ID=teacher-service
 CORE_SERVICE_CLIENT_SECRET=<SECRETO QUE DA CORE>
-JWT_ISSUER=<iss de CORE, o vacío si no se valida>
+JWT_ISSUER=https://core-api-production-e458.up.railway.app
 JWT_AUDIENCE=<aud de CORE, o vacío si no se valida>
+LOG_LEVEL=INFO
 
 # Todos los vecinos por HTTP (adaptadores "live")
 INTEGRATIONS_MODE=live
@@ -117,8 +118,10 @@ INTEGRATIONS_MODE=live
 ACADEMIC_BASE_URL=<URL base de GA>
 ACADEMIC_AUTH_VERIFIER=service_token
 
-# Backoffice real (ficha de personas): backend directo, con token de servicio de CORE
-STUDENT_DIRECTORY_BASE_URL=https://backend-production-e464.up.railway.app
+# Backoffice real (ficha de personas): backend directo, ruta de servicio /internal/v1, con token de servicio de CORE.
+# Usar el Backoffice que valida los tokens del CORE real (pedir la URL a Backoffice: e464 valida el CORE simulado).
+STUDENT_DIRECTORY_BASE_URL=<URL del backend de Backoffice integrado con CORE>
+STUDENT_DIRECTORY_PATH_PREFIX=/internal/v1
 STUDENT_DIRECTORY_AUTH_VERIFIER=service_token
 
 # Eventos a CORE con token de servicio; se despachan al confirmar el cambio y el worker reintenta lo que falle
@@ -139,15 +142,17 @@ DOCS_API_BASE=/api/v1/teacher
 | `RUN_SEED=false` | **No** cargar datos demo: los docentes, cursos y alumnos son los reales de CORE / GA / Backoffice |
 | `AUTH_VERIFIER=jwt` | Valida RS256 con el JWKS de CORE. (`dev` está prohibido con `APP_ENV=production`) |
 | `CORE_BASE_URL` | Base de CORE para pedir el token de servicio, publicar eventos y crear notificaciones |
-| `CORE_SERVICE_CLIENT_*` | Credenciales de servicio que entrega CORE. Con ellas se obtiene un token `kind=service` |
-| `JWT_ISSUER` / `JWT_AUDIENCE` | Si se completan, se exige que coincidan con los claims `iss`/`aud` del token. Si CORE no los define, dejarlos vacíos |
+| `CORE_SERVICE_CLIENT_*` | Credenciales de servicio que entrega CORE. Con ellas se obtiene un token de servicio (`sub=service:teacher`, claim `service`) |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | Se exige que coincidan con los claims `iss`/`aud` del token. El `iss` de CORE es su URL (es el default). Vacío = no se valida |
+| `LOG_LEVEL` | `INFO` es seguro desde el fix de I-13 (antes cualquier llamada saliente daba 500 con INFO) |
+| `STUDENT_DIRECTORY_PATH_PREFIX` | `/internal/v1` (default). Por `/api/v1`, directo o por el gateway, Backoffice responde 403 a un token de servicio |
 | `INTEGRATIONS_MODE=live` | GA, Backoffice, eventos y notificaciones por HTTP |
 | `*_AUTH_VERIFIER` | `service_token` = llamar con el token de servicio de CORE. `static_bearer` (con `*_STATIC_TOKEN`) si el otro equipo da un token fijo. `none` = sin autenticación |
 | `STORE_MODE=live` | "Mis compras" sale de la Tienda. Solo se muestran órdenes `COMPLETED`. Siempre `paymentMethod=INSTITUTIONAL_BALANCE` |
 | `WEB_CONCURRENCY` | Procesos de gunicorn (default 3) |
 | `DOCS_API_BASE` | Prefijo con el que `/docs` muestra la API (`/api/v1/teacher`, porque el front la publica por el gateway) |
 
-Si Backoffice se consume por el gateway de CORE en vez de directo: `STUDENT_DIRECTORY_BASE_URL=https://core-api-production-e458.up.railway.app/api/v1/backoffice` y `STUDENT_DIRECTORY_PATH_PREFIX=` (vacío).
+No usar el gateway de CORE para Backoffice: el gateway arma `<BACKOFFICE>/api/v1/<resto>` y esa ruta da 403 a los tokens de servicio.
 
 Al desplegar, el log debe mostrar las migraciones `0001 … 0004` y luego gunicorn escuchando en `0.0.0.0:8080`.
 

@@ -297,13 +297,13 @@ def test_post_is_never_auto_retried():
 
 # ---------------------------------------------------------------- student directory
 def test_directory_live():
-    """Backoffice GET /api/v1/users/{userId} (module 8 data-flow sheet)."""
+    """Backoffice GET /internal/v1/users/{userId} (ruta de servicio de M8; /api/v1 da 403 a tokens de servicio)."""
     base = "https://dir.test"
     juan = "ba310c57-a684-4dbf-a4a4-905fcfbefa08"
     unknown = "00000000-0000-4000-8000-000000000999"
     with requests_mock.Mocker() as m:
         m.get(
-            f"{base}/api/v1/users/{juan}",
+            f"{base}/internal/v1/users/{juan}",
             json={
                 "userId": juan,
                 "email": "jperez@uade.edu.ar",
@@ -317,13 +317,13 @@ def test_directory_live():
                 "careerId": None,
             },
         )
-        m.get(f"{base}/api/v1/users/{unknown}", status_code=404)
+        m.get(f"{base}/internal/v1/users/{unknown}", status_code=404)
         d = StudentDirectoryLive(HttpClient("student-directory", base, StaticBearer("t"), max_retries=0))
         got = d.get_profiles([juan, unknown])
         assert set(got) == {juan}
         assert got[juan].full_name == "Juan Pérez" and got[juan].file_number == "1102345"
         assert got[juan].document == "40123456"
         assert d.get_profiles([]) == {}
-        m.get(f"{base}/api/v1/users/{juan}", status_code=500)
+        m.get(f"{base}/internal/v1/users/{juan}", status_code=500)
         with pytest.raises(StudentDirectoryUnavailable):
             d.get_profiles([juan])

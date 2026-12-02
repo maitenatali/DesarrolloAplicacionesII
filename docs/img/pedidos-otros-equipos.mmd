@@ -1,0 +1,23 @@
+graph LR
+    G2["G2 Portal Docente (teacher-service)"]
+    G10["G10 CORE"]
+    G9["G9 Gestion Academica"]
+    G1["G1 Portal del Alumno"]
+    G7["G7 Analitica"]
+    G6["G6 Eventos"]
+    G4["G4 Comedor"]
+    G8b["G8 Backoffice"]
+    G5["G5 Tienda"]
+
+    G2 -->|"eventos exam-result y attendance, 1 por alumno"| G10
+    G10 -->|"aviso EXAM_RESULT_PUBLISHED por Socket.IO"| G1
+    G10 -->|"academic.teacher-events.v1"| G9
+    G1 -->|"GET teacher/students/ID/results con token del alumno"| G10
+    G10 -->|"gateway a TEACHER_SERVICE_URL"| G2
+    G2 -->|"api/v1/academic por gateway, JWT del docente"| G10
+    G10 -->|"X-Core-Signature"| G9
+    G2 -->|"internal/v1/users/ID, token de servicio"| G8b
+    G2 -->|"reservations/me, JWT del docente"| G4
+    G2 -->|"api/v1/orders/me, JWT del docente"| G5
+    G6 -.->|"actionUrl absoluta"| G2
+    G7 -.->|"course-result, productor a acordar"| G9

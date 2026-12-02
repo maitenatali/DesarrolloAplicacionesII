@@ -5,31 +5,10 @@ Este documento lista **solo lo que tiene que cambiar o confirmar cada otro equip
 
 ## Resumen
 
-```mermaid
-flowchart LR
-    G2["G2 · Portal Docente<br/>(teacher-service)"]
-    G10["G10 · CORE"]
-    G9["G9 · Gestión Académica"]
-    G1["G1 · Portal del Alumno"]
-    G7["G7 · Analítica"]
-    G6["G6 · Eventos"]
-    G4["G4 · Comedor"]
-    G8b["G8 · Backoffice"]
-    G5["G5 · Tienda"]
+![Flujos entre el Portal Docente y los demás módulos](img/pedidos-otros-equipos.png)
 
-    G2 -- "teacher.exam-result.published.v1<br/>teacher.attendance.recorded.v1<br/>(1 por alumno)" --> G10
-    G10 -- "EXAM_RESULT_PUBLISHED<br/>(Socket.IO)" --> G1
-    G10 -- "academic.teacher-events.v1" --> G9
-    G1 -- "GET /api/v1/teacher/students/{id}/results<br/>(gateway, token del alumno)" --> G10
-    G10 -- "TEACHER_SERVICE_URL" --> G2
-    G2 -- "/api/v1/academic/* (gateway, JWT del docente)" --> G10
-    G10 -- "X-Core-Signature" --> G9
-    G2 -- "/internal/v1/users/{id} (token de servicio)" --> G8b
-    G2 -- "/reservations/me (JWT del docente)" --> G4
-    G2 -- "/api/v1/orders/me (JWT del docente)" --> G5
-    G6 -. "actionUrl absoluta" .-> G2
-    G7 -. "academic.course-result.published.v1 (a acordar)" .-> G9
-```
+<sub>Fuente editable del diagrama: `img/pedidos-otros-equipos.mmd` (Mermaid). Para regenerarlo:
+`docker run --rm -v "$PWD/docs/img":/data minlag/mermaid-cli -i /data/pedidos-otros-equipos.mmd -o /data/pedidos-otros-equipos.png -s 2 -b white`</sub>
 
 | Equipo | Qué tienen que hacer | Ítems |
 |---|---|---|

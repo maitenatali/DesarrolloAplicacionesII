@@ -11,12 +11,12 @@ from .academic_live import AcademicLive
 from .academic_mock import AcademicMock
 from .base import AcademicClient, CampusClient, CoreEventsClient, NotificationsClient, StudentDirectoryClient
 from .campus_mock import CampusMock
-from .campus_store_live import ForwardUserToken, StoreLive
+from .campus_store_live import StoreLive
 from .core_events_live import CoreEventsLive
 from .core_events_mock import CoreEventsMock
 from .http import HttpClient
 from .notifications import NotificationsLive, NotificationsMock
-from .outbound_auth import NoAuth, OutboundAuth, ServiceTokenAuth, StaticBearer
+from .outbound_auth import ForwardUserToken, NoAuth, OutboundAuth, ServiceTokenAuth, StaticBearer
 from .student_directory_live import StudentDirectoryLive
 from .student_directory_mock import StudentDirectoryMock
 from .token_provider import TokenProvider
@@ -37,6 +37,9 @@ def _auth(kind: str, static_token: str, provider: TokenProvider | None) -> Outbo
         return StaticBearer(static_token)
     if kind == "service_token" and provider is not None:
         return ServiceTokenAuth(provider)
+    if kind == "user_token":
+        # token del docente (p. ej. GA por el gateway de CORE); fuera de un request, token de servicio
+        return ForwardUserToken(ServiceTokenAuth(provider) if provider is not None else None)
     return NoAuth()
 
 

@@ -28,8 +28,9 @@ def test_academic_catalog_and_course_detail(client):
     assert MARIA in [d["docenteId"] for d in detail["docentes"]]
     assert JUAN in [i["alumnoId"] for i in detail["inscripciones"]]
     assert client.get(f"{GA}/planificacion/cursos/9999", headers=h).get_json()["code"] == "COURSE_NOT_FOUND"
+    assert detail["curso"]["diaSemana"] and "horarios" not in detail  # horario plano, como M9
     pre = client.get(f"{GA}/academica/asignaturas/15/correlatividades", headers=h).get_json()
-    assert {p["tipo"] for p in pre} == {"APROBADA", "REGULAR"}
+    assert pre["asignaturaId"] == 15 and {c["tipo"] for c in pre["condiciones"]} == {"APROBADA", "REGULAR"}
 
 
 def test_enrollment_result_is_persisted_in_memory(client):
@@ -44,6 +45,9 @@ def test_enrollment_result_is_persisted_in_memory(client):
         for i in client.get(f"{GA}/planificacion/cursos/42", headers=h).get_json()["inscripciones"]
     }[JUAN]
     assert enr["estado"] == "APROBADO" and enr["notaFinal"] == 8.0 and enr["fechaResultado"] == "2026-12-01"
+    no_grade = {"estado": "DESAPROBADO", "notaFinal": None, "fechaResultado": "2026-12-01"}
+    rejected = client.put(f"{GA}/planificacion/cursos/42/inscripciones/{JUAN}", json=no_grade, headers=h)
+    assert rejected.status_code == 400 and rejected.get_json()["code"] == "BUSINESS_RULE_VIOLATION"
     missing = client.put(f"{GA}/planificacion/cursos/42/inscripciones/nadie", json=body, headers=h)
     assert missing.status_code == 404
     assert (

@@ -135,6 +135,63 @@ def test_periods_turns_prereqs():
         assert (p.subject_id, p.prerequisite_id, p.kind) == (15, 12, "APROBADA")
 
 
+def test_m9_grouped_prerequisites_and_flat_schedule():
+    """Forma real de M9: correlatividades agrupadas (I-18) y horario plano en `curso` (I-20)."""
+    flat = {
+        **CURSO_42,
+        "curso": {
+            **CURSO_42["curso"],
+            "diaSemana": "LUNES",
+            "horaInicio": "18:00",
+            "horaFin": "21:00",
+            "aulaId": 7,
+        },
+    }
+    del flat["horarios"]
+    with requests_mock.Mocker() as m:
+        m.get(
+            f"{GA}/academica/asignaturas/15/correlatividades",
+            json={
+                "asignaturaId": 15,
+                "condiciones": [
+                    {"tipo": "APROBADA", "materiasCorrelativas": [{"asignaturaId": 12, "nombre": "DDA I"}]},
+                    {"tipo": "REGULAR", "materiasCorrelativas": [{"asignaturaId": 13}, {"asignaturaId": 14}]},
+                ],
+            },
+        )
+        m.get(f"{GA}/academica/asignaturas/16/correlatividades", json={"asignaturaId": 16, "condiciones": []})
+        m.get(f"{GA}/planificacion/cursos/42", json=flat)
+        a = ga()
+        got = [(p.subject_id, p.prerequisite_id, p.kind) for p in a.list_prerequisites(15)]
+        assert got == [(15, 12, "APROBADA"), (15, 13, "REGULAR"), (15, 14, "REGULAR")]
+        assert a.list_prerequisites(16) == []
+        s = a.get_course(42).schedule
+        assert len(s) == 1 and (s[0].weekday, s[0].room_id) == ("LUNES", 7)
+        assert (s[0].start.hour, s[0].end.hour) == (18, 21)
+
+
+def test_user_token_mode_forwards_docente_jwt_and_skips_403_courses(app):
+    """ACADEMIC_AUTH_VERIFIER=user_token: GA por el gateway con el JWT del docente; 403 en un curso ajeno
+    no corta el listado (I-14). Fuera de un request se usa el token de servicio y un 401 del docente no lo invalida."""
+    from app.integrations.outbound_auth import ForwardUserToken
+
+    with requests_mock.Mocker() as m:
+        m.post(f"{CORE}/internal/v1/service-auth/token", json={"accessToken": "svc", "expiresIn": 900})
+        m.get(f"{GA}/planificacion/cursos", json=[{"id": 42}, {"id": 43}])
+        m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
+        m.get(f"{GA}/planificacion/cursos/43", status_code=403)
+        m.get(f"{GA}/planificacion/periodos", json=[PERIODO])
+        provider = TokenProvider(CORE, "cid", "secret")
+        a = ga(ForwardUserToken(ServiceTokenAuth(provider)))
+        with app.test_request_context(headers={"Authorization": "Bearer docente-jwt"}):
+            mine = a.list_courses_for_teacher({"5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"})
+        assert [d.course.id for d in mine] == [42]
+        ga_calls = [r for r in m.request_history if r.url.startswith(GA)]
+        assert {r.headers["Authorization"] for r in ga_calls} == {"Bearer docente-jwt"}
+        a.list_periods()  # sin request: token de servicio
+        assert m.request_history[-1].headers["Authorization"] == "Bearer svc"
+
+
 def test_list_courses_for_teacher_fanout_filters_by_docente():
     other = {
         **CURSO_42,

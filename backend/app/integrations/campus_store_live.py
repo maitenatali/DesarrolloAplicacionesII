@@ -13,27 +13,16 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
-from flask import has_request_context, request
-
 from app.errors import UpstreamError
 
 from .base import AcademicEvent, CampusClient, DiningReservation, Purchase, PurchaseItem
 from .http import HttpClient
-from .outbound_auth import OutboundAuth
+from .outbound_auth import ForwardUserToken
+
+__all__ = ["ForwardUserToken", "StoreLive"]
 
 PAGE_SIZE = 50
 MAX_PAGES = 10
-
-
-class ForwardUserToken(OutboundAuth):
-    """Reenvía el `Authorization` del request que estamos atendiendo (el token del usuario)."""
-
-    def headers(self) -> dict[str, str]:
-        if has_request_context():
-            auth = request.headers.get("Authorization", "")
-            if auth.lower().startswith("bearer "):
-                return {"Authorization": auth}
-        return {}
 
 
 def _money(v: object) -> str:

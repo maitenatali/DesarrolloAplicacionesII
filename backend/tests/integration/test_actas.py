@@ -211,7 +211,7 @@ def test_cursada_needs_attendance_and_both_parciales(client, seeded, integ):
     assert {(u["student_id"], u["status"], u["final_grade"]) for u in integ.academic.updates} == {
         ("ba310c57-a684-4dbf-a4a4-905fcfbefa08", "REGULAR", None),
         ("c3a1e0d2-5b6f-4c7a-8d9e-0f1a2b3c4d57", "LIBRE", None),
-        ("d4b2f1e3-6c7a-4d8b-9eaf-102b3c4d5e58", "DESAPROBADO", None),
+        ("d4b2f1e3-6c7a-4d8b-9eaf-102b3c4d5e58", "LIBRE", None),  # cursada desaprobada -> LIBRE en GA
     }
     assert a["sync"]["ok"] == 3
 

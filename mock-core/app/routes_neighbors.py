@@ -99,12 +99,26 @@ def course_summary_json(d: CourseDetail) -> dict:
     }
 
 
+def _flat_schedule(d: CourseDetail) -> dict:
+    """M9 manda UNA franja plana dentro de `curso` (diaSemana, horaInicio, horaFin, aulaId), sin `horarios[]`."""
+    if not d.schedule:
+        return {}
+    h = d.schedule[0]
+    return {
+        "diaSemana": h.weekday,
+        "horaInicio": h.start.isoformat(timespec="minutes"),
+        "horaFin": h.end.isoformat(timespec="minutes"),
+        "aulaId": h.room_id,
+    }
+
+
 def course_detail_json(d: CourseDetail) -> dict:
     return {
         "curso": {
             **course_summary_json(d),
             "asignatura": {"id": d.subject.id, "codigo": d.subject.code, "nombre": d.subject.name},
             "periodo": period_json(d.period),
+            **_flat_schedule(d),
         },
         "docentes": [{"id": t.id, "docenteId": t.teacher_id, "rol": t.role} for t in d.teachers],
         "inscripciones": [
@@ -117,16 +131,6 @@ def course_detail_json(d: CourseDetail) -> dict:
                 "fechaResultado": _d(e.result_date),
             }
             for e in d.enrollments
-        ],
-        "horarios": [
-            {
-                "id": h.id,
-                "aulaId": h.room_id,
-                "diaSemana": h.weekday,
-                "horaInicio": h.start.isoformat(timespec="minutes"),
-                "horaFin": h.end.isoformat(timespec="minutes"),
-            }
-            for h in d.schedule
         ],
     }
 
@@ -182,12 +186,16 @@ def course(course_id: int):
 @ga.get("/academica/asignaturas/<int:subject_id>/correlatividades")
 @neighbors_auth
 def prerequisites(subject_id: int):
+    """Forma de M9: {asignaturaId, condiciones: [{tipo, materiasCorrelativas: [{asignaturaId}]}]}."""
+    by_kind: dict[str, list[dict]] = {}
+    for p in state().prerequisites:
+        if p.subject_id == subject_id:
+            by_kind.setdefault(p.kind, []).append({"asignaturaId": p.prerequisite_id})
     return jsonify(
-        [
-            {"id": p.id, "asignaturaRequeridaId": p.prerequisite_id, "tipo": p.kind}
-            for p in state().prerequisites
-            if p.subject_id == subject_id
-        ]
+        {
+            "asignaturaId": subject_id,
+            "condiciones": [{"tipo": k, "materiasCorrelativas": v} for k, v in by_kind.items()],
+        }
     )
 
 
@@ -199,6 +207,9 @@ def update_enrollment(course_id: int, student_id: str):
     if not isinstance(status, str) or not status.strip():
         raise BadRequest("estado es obligatorio.", code="VALIDATION_ERROR")
     grade = body.get("notaFinal")
+    if status in ("APROBADO", "DESAPROBADO") and grade is None:
+        # igual que M9 (CursoServicio): APROBADO/DESAPROBADO exigen nota
+        raise BadRequest(f"{status} requiere notaFinal.", code="BUSINESS_RULE_VIOLATION")
     try:
         result_date = date.fromisoformat(str(body.get("fechaResultado")))
     except ValueError:

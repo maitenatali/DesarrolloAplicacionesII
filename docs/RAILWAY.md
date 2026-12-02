@@ -114,9 +114,11 @@ LOG_LEVEL=INFO
 # Todos los vecinos por HTTP (adaptadores "live")
 INTEGRATIONS_MODE=live
 
-# Gestión Académica real
-ACADEMIC_BASE_URL=<URL base de GA>
-ACADEMIC_AUTH_VERIFIER=service_token
+# Gestión Académica real (M9). Por el gateway de CORE con el JWT del docente: M9 no acepta tokens de servicio en
+# /api/v1/** y, con la firma del gateway prendida, exige X-Core-Signature (solo la pone CORE).
+# La base TIENE que terminar en /api/v1 (directo) o en /api/v1/academic (gateway).
+ACADEMIC_BASE_URL=https://core-api-production-e458.up.railway.app/api/v1/academic
+ACADEMIC_AUTH_VERIFIER=user_token
 
 # Backoffice real (ficha de personas): backend directo, ruta de servicio /internal/v1, con token de servicio de CORE.
 # Usar el Backoffice que valida los tokens del CORE real (pedir la URL a Backoffice: e464 valida el CORE simulado).
@@ -147,6 +149,7 @@ DOCS_API_BASE=/api/v1/teacher
 | `LOG_LEVEL` | `INFO` es seguro desde el fix de I-13 (antes cualquier llamada saliente daba 500 con INFO) |
 | `STUDENT_DIRECTORY_PATH_PREFIX` | `/internal/v1` (default). Por `/api/v1`, directo o por el gateway, Backoffice responde 403 a un token de servicio |
 | `INTEGRATIONS_MODE=live` | GA, Backoffice, eventos y notificaciones por HTTP |
+| `ACADEMIC_AUTH_VERIFIER=user_token` | GA se llama con el JWT del docente logueado; los cursos que no dicta (403) se saltean. Sin request (worker), usa el token de servicio |
 | `*_AUTH_VERIFIER` | `service_token` = llamar con el token de servicio de CORE. `static_bearer` (con `*_STATIC_TOKEN`) si el otro equipo da un token fijo. `none` = sin autenticación |
 | `STORE_MODE=live` | "Mis compras" sale de la Tienda. Solo se muestran órdenes `COMPLETED`. Siempre `paymentMethod=INSTITUTIONAL_BALANCE` |
 | `WEB_CONCURRENCY` | Procesos de gunicorn (default 3) |

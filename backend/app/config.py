@@ -261,7 +261,9 @@ class Settings:
             gateway_hmac_secret=s("GATEWAY_HMAC_SECRET"),
             invalid_token_limit_per_minute=i("INVALID_TOKEN_LIMIT_PER_MINUTE", 30),
             academic_auth=choice(
-                "ACADEMIC_AUTH_VERIFIER", "static_bearer", ("static_bearer", "service_token", "none")
+                "ACADEMIC_AUTH_VERIFIER",
+                "static_bearer",
+                ("static_bearer", "service_token", "user_token", "none"),
             ),
             academic_static_token=s("ACADEMIC_STATIC_TOKEN"),
             core_events_auth=choice(

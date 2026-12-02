@@ -10,6 +10,7 @@ from app.config import Settings
 from .academic_live import AcademicLive
 from .academic_mock import AcademicMock
 from .base import AcademicClient, CampusClient, CoreEventsClient, NotificationsClient, StudentDirectoryClient
+from .campus_dining_live import DiningLive, NoDining
 from .campus_mock import CampusMock
 from .campus_store_live import StoreLive
 from .core_events_live import CoreEventsLive
@@ -113,6 +114,19 @@ def build_integrations(cfg: Settings) -> Integrations:
         notifications = NotificationsMock()
 
     campus: CampusClient = CampusMock()
+    if cfg.dining_mode == "live":
+        campus = DiningLive(
+            HttpClient(
+                "dining",
+                cfg.dining_base_url,
+                ForwardUserToken(),
+                timeout=timeout,
+                max_retries=cfg.http_max_retries,
+            ),
+            rest=campus,
+        )
+    elif cfg.dining_mode == "off":
+        campus = NoDining(rest=campus)
     if cfg.store_mode == "live":
         campus = StoreLive(
             HttpClient(
@@ -134,8 +148,16 @@ def build_integrations(cfg: Settings) -> Integrations:
             "coreEvents": cfg.core_events_mode,
             "studentDirectory": cfg.student_directory_mode,
             "notifications": cfg.notifications_mode,
-            # Tienda real (compras). TODO(Eventos/Comedor): llegan por eventos de CORE, sin REST: siguen simulados.
-            "campus": "store:live" if cfg.store_mode == "live" else "mock",
+            # Tienda real (compras) y Comedor (reservas). TODO(Eventos): llega por eventos de CORE, sigue simulado.
+            "campus": ",".join(
+                p
+                for p in (
+                    "store:live" if cfg.store_mode == "live" else "",
+                    f"dining:{cfg.dining_mode}" if cfg.dining_mode != "mock" else "",
+                )
+                if p
+            )
+            or "mock",
             "core": "external",  # CORE (real o el servicio mock-core) siempre se consume por HTTP
         },
         notifications,

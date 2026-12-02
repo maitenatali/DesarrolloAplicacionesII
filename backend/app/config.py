@@ -97,6 +97,10 @@ class Settings:
     student_directory_path_prefix: str = "/internal/v1"
     store_mode: str = "mock"  # Tienda del Campus (historial de compras); eventos/comedor siguen simulados
     store_base_url: str = ""
+    # Comedor (calendario): mock = datos de ejemplo (solo local) | live = GET /reservations/me con el token del
+    # docente | off = sin reservas (para entornos reales mientras Comedor no esté conectado).
+    dining_mode: str = "mock"
+    dining_base_url: str = ""
     docs_api_base: str = (
         "/api/v1"  # prefijo con el que se ve la API en /docs (detrás del gateway: /api/v1/teacher)
     )
@@ -141,6 +145,8 @@ class Settings:
             missing.append("STUDENT_DIRECTORY_BASE_URL")
         if self.store_mode == "live" and not self.store_base_url:
             missing.append("STORE_BASE_URL")
+        if self.dining_mode == "live" and not self.dining_base_url:
+            missing.append("DINING_BASE_URL")
         if "live" in (
             self.academic_mode,
             self.core_events_mode,
@@ -294,6 +300,8 @@ class Settings:
             student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/internal/v1"),
             store_mode=choice("STORE_MODE", "mock", ("mock", "live")),
             store_base_url=s("STORE_BASE_URL").rstrip("/"),
+            dining_mode=choice("DINING_MODE", "mock", ("mock", "live", "off")),
+            dining_base_url=s("DINING_BASE_URL").rstrip("/"),
             docs_api_base=_prefix(env, "DOCS_API_BASE", "/api/v1") or "/api/v1",
             http_timeout_connect=f("HTTP_TIMEOUT_CONNECT", 3.0),
             http_timeout_read=f("HTTP_TIMEOUT_READ", 8.0),

@@ -134,6 +134,10 @@ EVENTS_INLINE_DISPATCH=true
 STORE_MODE=live
 STORE_BASE_URL=https://modulo5daa2-production.up.railway.app
 
+# Comedor (calendario): off = sin reservas hasta tener la URL de M4 (nunca datos de ejemplo en Railway).
+# Con la URL: DINING_MODE=live y DINING_BASE_URL=<backend de Comedor, con su prefijo de API> (GET /reservations/me).
+DINING_MODE=off
+
 # Swagger en https://<dominio de web>/docs: detrás de nginx la API se ve en /api/v1/teacher
 DOCS_API_BASE=/api/v1/teacher
 ```

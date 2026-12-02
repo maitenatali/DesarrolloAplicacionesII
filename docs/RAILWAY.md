@@ -33,7 +33,7 @@ Cada servicio sale de una carpeta del mismo repositorio (monorepo) y se configur
 | # | Servicio Railway | Carpeta (Root Directory) | Qué es | Dominio público |
 |---|---|---|---|---|
 | 1 | `Postgres` | — (plugin de Railway) | Base de datos del Portal Docente | No |
-| 2 | `teacher-service` | `backend` | API del Portal Docente (Flask) | No |
+| 2 | `teacher-service` | `backend` | API del Portal Docente (Flask) | **Sí** (para el gateway de CORE) |
 | 3 | `outbox-worker` | `backend` | Reintenta eventos y notificaciones fallidos | No |
 | 4 | `web` | `frontend` | Frontend React servido por nginx, que además hace de gateway | **Sí** |
 
@@ -52,8 +52,9 @@ Los nombres de servicio de esta guía (`teacher-service`, `Postgres`) se usan en
 |---|---|---|
 | URL base de CORE (ya la tenemos: `https://core-api-production-e458.up.railway.app`) | — | `CORE_BASE_URL`, `CORE_URL` |
 | **Client ID y Secret de servicio** `teacher-service` | CORE | `CORE_SERVICE_CLIENT_ID`, `CORE_SERVICE_CLIENT_SECRET` |
-| Alta de los 6 tipos de evento `teacher.*.v1` en el catálogo de CORE (lista en `backend/app/constants.py`) | CORE | — |
-| Permiso de lectura de usuarios para el token de servicio `teacher-service` | Backoffice | — |
+| Catalogar los otros 4 tipos `teacher.*.v1` (hoy solo se publican los 2 del catálogo; ver `docs/PEDIDOS-OTROS-EQUIPOS.md`) | CORE | `CORE_EVENT_CATALOG` |
+| Registrar el dominio público de `teacher-service` en el gateway | CORE | `TEACHER_SERVICE_URL` (del lado de CORE) |
+| URL del Backoffice que valida los tokens del CORE real (permiso `backoffice:people:read` ya lo da CORE) | Backoffice | `STUDENT_DIRECTORY_BASE_URL` |
 | URL base de Gestión Académica y cómo se autentica (token de servicio de CORE o token estático) | Gestión Académica | `ACADEMIC_BASE_URL`, `ACADEMIC_AUTH_VERIFIER` |
 | URL base de la Tienda (ya la tenemos: `https://modulo5daa2-production.up.railway.app`) | — | `STORE_BASE_URL` |
 | `iss` y `aud` de los JWT de CORE (se ven decodificando un token real en jwt.io) | CORE | `JWT_ISSUER`, `JWT_AUDIENCE` |
@@ -88,7 +89,7 @@ Las tablas las crea `teacher-service` con migraciones Alembic en cada arranque.
 |---|---|---|
 | Settings → Source | **Root Directory** | `backend` |
 | Settings → Build | Config file | `backend/railway.json` (es el default de esa carpeta) |
-| Settings → Networking | Dominio público | **No generar**. Solo red privada |
+| Settings → Networking | Dominio público | **Generar** (Generate Domain). Lo usa el gateway de CORE: el Portal del Alumno (M1) lee asistencia, notas y resultados por `<CORE>/api/v1/teacher/*`, y CORE lo reenvía a `${TEACHER_SERVICE_URL}/api/v1/*`. Pasarle a CORE ese dominio como `TEACHER_SERVICE_URL` (y acordar `TEACHER_GATEWAY_SIGNING_SECRET`). No sirve el dominio de `web`: su nginx manda todo `/api/v1/*` que no sea `/teacher` a CORE |
 | Settings → Deploy | Healthcheck | `/api/v1/health` (ya viene en `railway.json`) |
 
 **Variables** (pestaña *Variables* → *Raw Editor* y pegar; completá los `<...>`):
@@ -310,5 +311,5 @@ Prueba funcional en el navegador, en `https://$WEB`, con un **docente real** (cu
 | CORE: Socket.IO | Namespace `/notifications`, evento `notification.created`, token en el handshake (`auth.token`). Sin probar con token real |
 | Backoffice | `GET /users/{id}` devuelve los campos que usamos. Requiere token de servicio con permiso de lectura |
 | Tienda | `GET /orders/me` con el JWT del usuario. Solo órdenes `COMPLETED` |
-| Gestión Académica | El adaptador `academic_live` espera cursos, inscriptos, docente por comisión y devolución de resultados de actas. **Su swagger todavía no existe**: cuando lo publiquen hay que verificar las rutas (`backend/app/integrations/academic_live.py`) |
+| Gestión Académica | M9 publica su contrato en `<M9>/v3/api-docs`. `academic_live` ya usa sus formas (horario plano, correlatividades agrupadas, nota obligatoria en APROBADO/DESAPROBADO). Se llama por el gateway de CORE con el JWT del docente (`ACADEMIC_AUTH_VERIFIER=user_token`) |
 | Eventos / Comedor | Llegan por eventos de CORE (sin REST propio). Hasta que ese contrato esté definido, el calendario muestra esos datos desde `campus_mock` dentro del servicio (`TODO(Eventos/Comedor)`) |

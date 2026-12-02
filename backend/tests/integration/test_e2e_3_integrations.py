@@ -65,13 +65,13 @@ def _flow(app, core_key):
     with app.app_context():
         rows = db.session.scalars(select(OutboxEvent).order_by(OutboxEvent.created_at)).all()
         kinds = sorted((o.kind, o.event_type) for o in rows)
+        # un evento del catálogo por alumno; el aviso al alumno lo arma CORE con ese evento (sin aviso directo)
         assert kinds == [
-            ("EVENT", "teacher.grade-published.v1"),
-            ("NOTIFICATION", "TEACHER_EXAM_RESULT_PUBLISHED"),
-            ("NOTIFICATION", "TEACHER_EXAM_RESULT_PUBLISHED"),
+            ("EVENT", "teacher.exam-result.published.v1"),
+            ("EVENT", "teacher.exam-result.published.v1"),
         ]
         stats = event_service.dispatch_due()
-        assert stats == {"sent": 3, "failed": 0, "retried": 0}
+        assert stats == {"sent": 2, "failed": 0, "retried": 0}
     # re-saving the same grades publishes nothing new
     assert c.put(f"/api/v1/courses/42/exams/{final_id}/grades", json=body, headers=teacher).status_code == 200
     with app.app_context():
@@ -93,18 +93,18 @@ def _flow(app, core_key):
     }
     assert env["specVersion"] == "1.0" and env["source"] == "teacher" and env["correlationId"] == cid
     assert uuid.UUID(env["eventId"]) and env["actor"]["type"] in ("user", "service", "system")
-    assert {g["studentId"]: g["status"] for g in env["data"]["grades"]} == {
+    published = [
+        e for e in integ.core_events.published if e["eventType"] == "teacher.exam-result.published.v1"
+    ]
+    assert {e["data"]["studentId"]: e["data"]["result"] for e in published} == {
         JUAN: "APROBADO",
         LUCAS: "DESAPROBADO",
     }
-
-    # ── notificación al alumno: contrato de POST /internal/v1/notifications ─────────────
-    sent = integ.notifications.sent
-    assert len(sent) == 2 and {n["userId"] for n in sent} == {JUAN, LUCAS}
-    n = next(n for n in sent if n["userId"] == JUAN)
-    assert set(n) >= {"userId", "type", "title", "message", "sourceModule", "sourceReference"}
-    assert n["type"] == "TEACHER_EXAM_RESULT_PUBLISHED" and n["sourceModule"] == "teacher"
-    assert n["actionUrl"] == f"/student/courses/42/exams/{final_id}" and "8" in n["message"]
+    assert all(
+        {"studentId", "subjectId", "grade", "result", "publishedAt"} <= set(e["data"]) for e in published
+    )
+    # un solo camino para el aviso (I-01): sin POST /internal/v1/notifications
+    assert integ.notifications.sent == []
 
     # ── FINAL acta → one course-result event per decided student (Analítica contract) ──
     acta = c.post(

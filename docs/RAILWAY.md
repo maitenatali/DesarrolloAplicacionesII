@@ -33,7 +33,7 @@ Cada servicio sale de una carpeta del mismo repositorio (monorepo) y se configur
 | # | Servicio Railway | Carpeta (Root Directory) | Qué es | Dominio público |
 |---|---|---|---|---|
 | 1 | `Postgres` | — (plugin de Railway) | Base de datos del Portal Docente | No |
-| 2 | `teacher-service` | `backend` | API del Portal Docente (Flask) | No |
+| 2 | `teacher-service` | `backend` | API del Portal Docente (Flask) | **Sí** (para el gateway de CORE) |
 | 3 | `outbox-worker` | `backend` | Reintenta eventos y notificaciones fallidos | No |
 | 4 | `web` | `frontend` | Frontend React servido por nginx, que además hace de gateway | **Sí** |
 
@@ -52,8 +52,9 @@ Los nombres de servicio de esta guía (`teacher-service`, `Postgres`) se usan en
 |---|---|---|
 | URL base de CORE (ya la tenemos: `https://core-api-production-e458.up.railway.app`) | — | `CORE_BASE_URL`, `CORE_URL` |
 | **Client ID y Secret de servicio** `teacher-service` | CORE | `CORE_SERVICE_CLIENT_ID`, `CORE_SERVICE_CLIENT_SECRET` |
-| Alta de los 6 tipos de evento `teacher.*.v1` en el catálogo de CORE (lista en `backend/app/constants.py`) | CORE | — |
-| Permiso de lectura de usuarios para el token de servicio `teacher-service` | Backoffice | — |
+| Catalogar los otros 4 tipos `teacher.*.v1` (hoy solo se publican los 2 del catálogo; ver `docs/PEDIDOS-OTROS-EQUIPOS.md`) | CORE | `CORE_EVENT_CATALOG` |
+| Registrar el dominio público de `teacher-service` en el gateway | CORE | `TEACHER_SERVICE_URL` (del lado de CORE) |
+| URL del Backoffice que valida los tokens del CORE real (permiso `backoffice:people:read` ya lo da CORE) | Backoffice | `STUDENT_DIRECTORY_BASE_URL` |
 | URL base de Gestión Académica y cómo se autentica (token de servicio de CORE o token estático) | Gestión Académica | `ACADEMIC_BASE_URL`, `ACADEMIC_AUTH_VERIFIER` |
 | URL base de la Tienda (ya la tenemos: `https://modulo5daa2-production.up.railway.app`) | — | `STORE_BASE_URL` |
 | `iss` y `aud` de los JWT de CORE (se ven decodificando un token real en jwt.io) | CORE | `JWT_ISSUER`, `JWT_AUDIENCE` |
@@ -88,7 +89,7 @@ Las tablas las crea `teacher-service` con migraciones Alembic en cada arranque.
 |---|---|---|
 | Settings → Source | **Root Directory** | `backend` |
 | Settings → Build | Config file | `backend/railway.json` (es el default de esa carpeta) |
-| Settings → Networking | Dominio público | **No generar**. Solo red privada |
+| Settings → Networking | Dominio público | **Generar** (Generate Domain). Lo usa el gateway de CORE: el Portal del Alumno (M1) lee asistencia, notas y resultados por `<CORE>/api/v1/teacher/*`, y CORE lo reenvía a `${TEACHER_SERVICE_URL}/api/v1/*`. Pasarle a CORE ese dominio como `TEACHER_SERVICE_URL` (y acordar `TEACHER_GATEWAY_SIGNING_SECRET`). No sirve el dominio de `web`: su nginx manda todo `/api/v1/*` que no sea `/teacher` a CORE |
 | Settings → Deploy | Healthcheck | `/api/v1/health` (ya viene en `railway.json`) |
 
 **Variables** (pestaña *Variables* → *Raw Editor* y pegar; completá los `<...>`):
@@ -107,18 +108,23 @@ CORE_BASE_URL=https://core-api-production-e458.up.railway.app
 CORE_JWKS_URL=${{CORE_BASE_URL}}/.well-known/jwks.json
 CORE_SERVICE_CLIENT_ID=teacher-service
 CORE_SERVICE_CLIENT_SECRET=<SECRETO QUE DA CORE>
-JWT_ISSUER=<iss de CORE, o vacío si no se valida>
+JWT_ISSUER=https://core-api-production-e458.up.railway.app
 JWT_AUDIENCE=<aud de CORE, o vacío si no se valida>
+LOG_LEVEL=INFO
 
 # Todos los vecinos por HTTP (adaptadores "live")
 INTEGRATIONS_MODE=live
 
-# Gestión Académica real
-ACADEMIC_BASE_URL=<URL base de GA>
-ACADEMIC_AUTH_VERIFIER=service_token
+# Gestión Académica real (M9). Por el gateway de CORE con el JWT del docente: M9 no acepta tokens de servicio en
+# /api/v1/** y, con la firma del gateway prendida, exige X-Core-Signature (solo la pone CORE).
+# La base TIENE que terminar en /api/v1 (directo) o en /api/v1/academic (gateway).
+ACADEMIC_BASE_URL=https://core-api-production-e458.up.railway.app/api/v1/academic
+ACADEMIC_AUTH_VERIFIER=user_token
 
-# Backoffice real (ficha de personas): backend directo, con token de servicio de CORE
-STUDENT_DIRECTORY_BASE_URL=https://backend-production-e464.up.railway.app
+# Backoffice real (ficha de personas): backend directo, ruta de servicio /internal/v1, con token de servicio de CORE.
+# Usar el Backoffice que valida los tokens del CORE real (pedir la URL a Backoffice: e464 valida el CORE simulado).
+STUDENT_DIRECTORY_BASE_URL=<URL del backend de Backoffice integrado con CORE>
+STUDENT_DIRECTORY_PATH_PREFIX=/internal/v1
 STUDENT_DIRECTORY_AUTH_VERIFIER=service_token
 
 # Eventos a CORE con token de servicio; se despachan al confirmar el cambio y el worker reintenta lo que falle
@@ -128,6 +134,10 @@ EVENTS_INLINE_DISPATCH=true
 # Tienda real: "Mis compras" = GET /api/v1/orders/me con el token del propio docente (no de servicio)
 STORE_MODE=live
 STORE_BASE_URL=https://modulo5daa2-production.up.railway.app
+
+# Comedor (calendario): off = sin reservas hasta tener la URL de M4 (nunca datos de ejemplo en Railway).
+# Con la URL: DINING_MODE=live y DINING_BASE_URL=<backend de Comedor, con su prefijo de API> (GET /reservations/me).
+DINING_MODE=off
 
 # Swagger en https://<dominio de web>/docs: detrás de nginx la API se ve en /api/v1/teacher
 DOCS_API_BASE=/api/v1/teacher
@@ -139,15 +149,20 @@ DOCS_API_BASE=/api/v1/teacher
 | `RUN_SEED=false` | **No** cargar datos demo: los docentes, cursos y alumnos son los reales de CORE / GA / Backoffice |
 | `AUTH_VERIFIER=jwt` | Valida RS256 con el JWKS de CORE. (`dev` está prohibido con `APP_ENV=production`) |
 | `CORE_BASE_URL` | Base de CORE para pedir el token de servicio, publicar eventos y crear notificaciones |
-| `CORE_SERVICE_CLIENT_*` | Credenciales de servicio que entrega CORE. Con ellas se obtiene un token `kind=service` |
-| `JWT_ISSUER` / `JWT_AUDIENCE` | Si se completan, se exige que coincidan con los claims `iss`/`aud` del token. Si CORE no los define, dejarlos vacíos |
+| `CORE_SERVICE_CLIENT_*` | Credenciales de servicio que entrega CORE. Con ellas se obtiene un token de servicio (`sub=service:teacher`, claim `service`) |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | Se exige que coincidan con los claims `iss`/`aud` del token. El `iss` de CORE es su URL (es el default). Vacío = no se valida |
+| `LOG_LEVEL` | `INFO` es seguro desde el fix de I-13 (antes cualquier llamada saliente daba 500 con INFO) |
+| `CORE_EVENT_CATALOG` | Tipos de evento que se publican (default: `teacher.exam-result.published.v1,teacher.attendance.recorded.v1`, los del catálogo de CORE). Sumar uno cuando CORE lo catalogue |
+| `GRADE_DIRECT_NOTIFICATION` | `false` (default): el aviso de nota lo arma CORE con el evento. `true` además lo manda por `POST /internal/v1/notifications` (necesita `notifications:write` y duplica el aviso) |
+| `STUDENT_DIRECTORY_PATH_PREFIX` | `/internal/v1` (default). Por `/api/v1`, directo o por el gateway, Backoffice responde 403 a un token de servicio |
 | `INTEGRATIONS_MODE=live` | GA, Backoffice, eventos y notificaciones por HTTP |
+| `ACADEMIC_AUTH_VERIFIER=user_token` | GA se llama con el JWT del docente logueado; los cursos que no dicta (403) se saltean. Sin request (worker), usa el token de servicio |
 | `*_AUTH_VERIFIER` | `service_token` = llamar con el token de servicio de CORE. `static_bearer` (con `*_STATIC_TOKEN`) si el otro equipo da un token fijo. `none` = sin autenticación |
 | `STORE_MODE=live` | "Mis compras" sale de la Tienda. Solo se muestran órdenes `COMPLETED`. Siempre `paymentMethod=INSTITUTIONAL_BALANCE` |
 | `WEB_CONCURRENCY` | Procesos de gunicorn (default 3) |
 | `DOCS_API_BASE` | Prefijo con el que `/docs` muestra la API (`/api/v1/teacher`, porque el front la publica por el gateway) |
 
-Si Backoffice se consume por el gateway de CORE en vez de directo: `STUDENT_DIRECTORY_BASE_URL=https://core-api-production-e458.up.railway.app/api/v1/backoffice` y `STUDENT_DIRECTORY_PATH_PREFIX=` (vacío).
+No usar el gateway de CORE para Backoffice: el gateway arma `<BACKOFFICE>/api/v1/<resto>` y esa ruta da 403 a los tokens de servicio.
 
 Al desplegar, el log debe mostrar las migraciones `0001 … 0004` y luego gunicorn escuchando en `0.0.0.0:8080`.
 
@@ -296,5 +311,5 @@ Prueba funcional en el navegador, en `https://$WEB`, con un **docente real** (cu
 | CORE: Socket.IO | Namespace `/notifications`, evento `notification.created`, token en el handshake (`auth.token`). Sin probar con token real |
 | Backoffice | `GET /users/{id}` devuelve los campos que usamos. Requiere token de servicio con permiso de lectura |
 | Tienda | `GET /orders/me` con el JWT del usuario. Solo órdenes `COMPLETED` |
-| Gestión Académica | El adaptador `academic_live` espera cursos, inscriptos, docente por comisión y devolución de resultados de actas. **Su swagger todavía no existe**: cuando lo publiquen hay que verificar las rutas (`backend/app/integrations/academic_live.py`) |
+| Gestión Académica | M9 publica su contrato en `<M9>/v3/api-docs`. `academic_live` ya usa sus formas (horario plano, correlatividades agrupadas, nota obligatoria en APROBADO/DESAPROBADO). Se llama por el gateway de CORE con el JWT del docente (`ACADEMIC_AUTH_VERIFIER=user_token`) |
 | Eventos / Comedor | Llegan por eventos de CORE (sin REST propio). Hasta que ese contrato esté definido, el calendario muestra esos datos desde `campus_mock` dentro del servicio (`TODO(Eventos/Comedor)`) |

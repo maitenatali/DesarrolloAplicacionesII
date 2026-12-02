@@ -165,23 +165,22 @@ def put_attendance(
         a.estado, a.observacion = r.status.value, r.note
     clase.actualizado_en = func.now()
 
-    counts = {s: sum(1 for r in body.records if r.status == s) for s in AttendanceStatus}
-    event_service.enqueue(
-        db.session,
-        EVENT_TYPES.attendance_recorded,
-        f"course/{course_id}/attendance/{day.isoformat()}",
-        {
-            "courseId": course_id,
-            "date": day.isoformat(),
-            "counts": {
-                "present": counts[AttendanceStatus.PRESENTE],
-                "absent": counts[AttendanceStatus.AUSENTE],
-                "justified": counts[AttendanceStatus.JUSTIFICADO],
+    # Catálogo de CORE: un evento por alumno y clase (studentId, classDate, present). JUSTIFICADO no es presente.
+    for r in body.records:
+        event_service.enqueue(
+            db.session,
+            EVENT_TYPES.attendance_recorded,
+            f"course/{course_id}/attendance/{day.isoformat()}/student/{r.student_id}",
+            {
+                "studentId": r.student_id,
+                "classDate": day.isoformat(),
+                "present": r.status == AttendanceStatus.PRESENTE,
+                "status": r.status.value,
+                "courseId": course_id,
+                "subjectId": access.detail.subject.id,
             },
-            "records": [{"studentId": r.student_id, "status": r.status.value} for r in body.records],
-        },
-        actor_id=access.teacher_id,
-    )
+            actor_id=access.teacher_id,
+        )
     db.session.commit()
     db.session.refresh(clase)
     return _dto(clase), bool(created)

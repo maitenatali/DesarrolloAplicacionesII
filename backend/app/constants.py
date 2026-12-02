@@ -80,13 +80,17 @@ PASSING_GRADE = Decimal("4.0")
 REGULAR_THRESHOLD = Decimal("75.0")
 
 EVENT_TYPES = SimpleNamespace(
-    attendance_recorded="teacher.attendance-recorded.v1",
-    grade_published="teacher.grade-published.v1",
+    # En el catálogo de CORE (contracts/events/catalog.json): UN evento por alumno.
+    attendance_recorded="teacher.attendance.recorded.v1",  # data: studentId, classDate, present
+    exam_result_published="teacher.exam-result.published.v1",  # data: studentId, subjectId, grade, result, publishedAt
+    # TODO(CORE): fuera del catálogo; CORE los rechaza con 400. Se guardan en el outbox solo si se agregan a
+    # CORE_EVENT_CATALOG (cuando CORE los catalogue). course_result_published: productor/nombre a acordar con G7/G9.
     exam_created="teacher.exam-created.v1",
     acta_generated="teacher.acta-generated.v1",
     acta_annulled="teacher.acta-annulled.v1",
     course_result_published="teacher.course-result-published.v1",
 )
+CORE_EVENT_CATALOG = (EVENT_TYPES.attendance_recorded, EVENT_TYPES.exam_result_published)
 
 EXAM_TYPE_CATALOG = [
     {"type": "PARCIAL_1", "name": "Parcial 1", "category": "PARCIAL"},

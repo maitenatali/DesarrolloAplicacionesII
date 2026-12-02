@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -19,8 +20,11 @@ from app.time import now_utc
 log = logging.getLogger("app.acta_sync")
 
 _FINAL_SENT = {Result.APROBADO, Result.DESAPROBADO, Result.LIBRE}  # AUSENTE is never sent [OPEN: GA]
-# TODO(GA): confirmar que GA acepta DESAPROBADO como estado de inscripción al cerrar la cursada.
 _CURSADA_SENT = {Result.REGULAR, Result.LIBRE, Result.DESAPROBADO}
+# GA (M9) exige nota y fecha para APROBADO/DESAPROBADO y responde 400 si llegan sin nota. Una cursada no tiene nota
+# final, así que la cursada DESAPROBADA se informa como LIBRE (no regularizó).
+# TODO(GA): si GA acepta DESAPROBADO sin nota en CURSADA, mandar DESAPROBADO tal cual.
+_CURSADA_STATUS = {Result.DESAPROBADO: Result.LIBRE}
 
 
 @dataclass(frozen=True)
@@ -44,7 +48,7 @@ def targets_for(acta: Acta) -> list[SyncTarget]:
         if acta.tipo == ActaType.FINAL and res in _FINAL_SENT:
             out.append(SyncTarget(r.alumno_id, res.value, r.nota))
         elif acta.tipo == ActaType.CURSADA and res in _CURSADA_SENT:
-            out.append(SyncTarget(r.alumno_id, res.value, None))
+            out.append(SyncTarget(r.alumno_id, _CURSADA_STATUS.get(res, res).value, None))
     return out
 
 
@@ -59,6 +63,7 @@ def run_sync(
         try:
             futures = {
                 pool.submit(
+                    copy_context().run,  # el hilo ve el request (token del docente si ACADEMIC_AUTH=user_token)
                     academic.update_enrollment_result,
                     course_id,
                     t.student_id,

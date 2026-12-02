@@ -4,9 +4,10 @@ El teacher-service los consume con sus adaptadores *live* (los mismos que usará
 así que los problemas de contrato aparecen ahora y no el día de la integración.
 
   Gestión Académica: /ga/planificacion/...  /ga/academica/...   (ACADEMIC_BASE_URL = <mock-core>/ga)
-  Backoffice:        /backoffice/api/v1/users/{userId}            (STUDENT_DIRECTORY_BASE_URL = <mock-core>/backoffice)
+  Backoffice:        /backoffice/internal/v1/users/{userId}       (STUDENT_DIRECTORY_BASE_URL = <mock-core>/backoffice)
 
-Ambos exigen un token de servicio de CORE (kind=service), como en el ecosistema real.
+Ambos exigen un token de servicio de este CORE simulado (claim `service`). OJO: en el ecosistema real M9 NO acepta
+tokens de servicio en /api/v1/** (el teacher-service lo llama con el JWT del docente por el gateway de CORE).
 El estado de las inscripciones vive en memoria: un reinicio del mock-core vuelve a los datos de ejemplo.
 """
 
@@ -99,12 +100,26 @@ def course_summary_json(d: CourseDetail) -> dict:
     }
 
 
+def _flat_schedule(d: CourseDetail) -> dict:
+    """M9 manda UNA franja plana dentro de `curso` (diaSemana, horaInicio, horaFin, aulaId), sin `horarios[]`."""
+    if not d.schedule:
+        return {}
+    h = d.schedule[0]
+    return {
+        "diaSemana": h.weekday,
+        "horaInicio": h.start.isoformat(timespec="minutes"),
+        "horaFin": h.end.isoformat(timespec="minutes"),
+        "aulaId": h.room_id,
+    }
+
+
 def course_detail_json(d: CourseDetail) -> dict:
     return {
         "curso": {
             **course_summary_json(d),
             "asignatura": {"id": d.subject.id, "codigo": d.subject.code, "nombre": d.subject.name},
             "periodo": period_json(d.period),
+            **_flat_schedule(d),
         },
         "docentes": [{"id": t.id, "docenteId": t.teacher_id, "rol": t.role} for t in d.teachers],
         "inscripciones": [
@@ -117,16 +132,6 @@ def course_detail_json(d: CourseDetail) -> dict:
                 "fechaResultado": _d(e.result_date),
             }
             for e in d.enrollments
-        ],
-        "horarios": [
-            {
-                "id": h.id,
-                "aulaId": h.room_id,
-                "diaSemana": h.weekday,
-                "horaInicio": h.start.isoformat(timespec="minutes"),
-                "horaFin": h.end.isoformat(timespec="minutes"),
-            }
-            for h in d.schedule
         ],
     }
 
@@ -182,12 +187,16 @@ def course(course_id: int):
 @ga.get("/academica/asignaturas/<int:subject_id>/correlatividades")
 @neighbors_auth
 def prerequisites(subject_id: int):
+    """Forma de M9: {asignaturaId, condiciones: [{tipo, materiasCorrelativas: [{asignaturaId}]}]}."""
+    by_kind: dict[str, list[dict]] = {}
+    for p in state().prerequisites:
+        if p.subject_id == subject_id:
+            by_kind.setdefault(p.kind, []).append({"asignaturaId": p.prerequisite_id})
     return jsonify(
-        [
-            {"id": p.id, "asignaturaRequeridaId": p.prerequisite_id, "tipo": p.kind}
-            for p in state().prerequisites
-            if p.subject_id == subject_id
-        ]
+        {
+            "asignaturaId": subject_id,
+            "condiciones": [{"tipo": k, "materiasCorrelativas": v} for k, v in by_kind.items()],
+        }
     )
 
 
@@ -199,6 +208,9 @@ def update_enrollment(course_id: int, student_id: str):
     if not isinstance(status, str) or not status.strip():
         raise BadRequest("estado es obligatorio.", code="VALIDATION_ERROR")
     grade = body.get("notaFinal")
+    if status in ("APROBADO", "DESAPROBADO") and grade is None:
+        # igual que M9 (CursoServicio): APROBADO/DESAPROBADO exigen nota
+        raise BadRequest(f"{status} requiere notaFinal.", code="BUSINESS_RULE_VIOLATION")
     try:
         result_date = date.fromisoformat(str(body.get("fechaResultado")))
     except ValueError:
@@ -227,7 +239,7 @@ def update_enrollment(course_id: int, student_id: str):
 
 
 # ── Backoffice: directorio de usuarios ─────────────────────────────────────────────────────
-@backoffice.get("/api/v1/users/<string:user_id>")
+@backoffice.get("/internal/v1/users/<string:user_id>")  # Backoffice real: la ruta que acepta tokens de servicio
 @neighbors_auth
 def user(user_id: str):
     p = state().profiles.get(user_id)

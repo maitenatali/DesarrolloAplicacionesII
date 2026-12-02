@@ -9,6 +9,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.constants import CORE_EVENT_CATALOG
+
 
 class ConfigError(Exception):
     def __init__(self, problems: list[str]):
@@ -55,7 +57,7 @@ class Settings:
     service_tokens: tuple[str, ...] = ()
     core_jwks_url: str = ""
     jwt_algorithms: tuple[str, ...] = ("RS256",)
-    jwt_issuer: str = "uadenet-core"
+    jwt_issuer: str = "https://core-api-production-e458.up.railway.app"  # `iss` con el que firma CORE
     jwt_audience: str = "uadenet"
     jwt_leeway_seconds: int = 30
     teacher_roles: tuple[str, ...] = ("TEACHER",)
@@ -90,10 +92,15 @@ class Settings:
     academic_base_url: str = ""
     academic_supports_teacher_filter: bool = False
     student_directory_base_url: str = ""
-    # Backoffice directo: <BASE>/api/v1/users/{id}. Por el gateway de CORE: BASE=<core>/api/v1/backoffice y prefijo vacío.
-    student_directory_path_prefix: str = "/api/v1"
+    # Backoffice: <BASE>/internal/v1/users/{id}, la ruta que acepta el token de servicio (permiso backoffice:people:read).
+    # Por /api/v1 (directo o por el gateway de CORE) Backoffice responde 403 a un token de servicio.
+    student_directory_path_prefix: str = "/internal/v1"
     store_mode: str = "mock"  # Tienda del Campus (historial de compras); eventos/comedor siguen simulados
     store_base_url: str = ""
+    # Comedor (calendario): mock = datos de ejemplo (solo local) | live = GET /reservations/me con el token del
+    # docente | off = sin reservas (para entornos reales mientras Comedor no esté conectado).
+    dining_mode: str = "mock"
+    dining_base_url: str = ""
     docs_api_base: str = (
         "/api/v1"  # prefijo con el que se ve la API en /docs (detrás del gateway: /api/v1/teacher)
     )
@@ -114,6 +121,11 @@ class Settings:
     outbox_batch_size: int = 20
     outbox_max_attempts: int = 10
     events_inline_dispatch: bool = True
+    # Tipos de evento que CORE tiene catalogados: solo esos se encolan (el resto CORE los rechaza con 400).
+    core_event_catalog: tuple[str, ...] = CORE_EVENT_CATALOG
+    # Aviso de nota publicada: CORE lo arma a partir del evento teacher.exam-result.published.v1. El aviso
+    # directo (POST /internal/v1/notifications) duplicaría el aviso y hoy da 403 (falta notifications:write).
+    grade_direct_notification: bool = False
 
     @property
     def tz(self) -> ZoneInfo:
@@ -133,6 +145,8 @@ class Settings:
             missing.append("STUDENT_DIRECTORY_BASE_URL")
         if self.store_mode == "live" and not self.store_base_url:
             missing.append("STORE_BASE_URL")
+        if self.dining_mode == "live" and not self.dining_base_url:
+            missing.append("DINING_BASE_URL")
         if "live" in (
             self.academic_mode,
             self.core_events_mode,
@@ -260,7 +274,9 @@ class Settings:
             gateway_hmac_secret=s("GATEWAY_HMAC_SECRET"),
             invalid_token_limit_per_minute=i("INVALID_TOKEN_LIMIT_PER_MINUTE", 30),
             academic_auth=choice(
-                "ACADEMIC_AUTH_VERIFIER", "static_bearer", ("static_bearer", "service_token", "none")
+                "ACADEMIC_AUTH_VERIFIER",
+                "static_bearer",
+                ("static_bearer", "service_token", "user_token", "none"),
             ),
             academic_static_token=s("ACADEMIC_STATIC_TOKEN"),
             core_events_auth=choice(
@@ -281,9 +297,11 @@ class Settings:
             academic_base_url=s("ACADEMIC_BASE_URL").rstrip("/"),
             academic_supports_teacher_filter=b("ACADEMIC_SUPPORTS_TEACHER_FILTER", False),
             student_directory_base_url=s("STUDENT_DIRECTORY_BASE_URL").rstrip("/"),
-            student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/api/v1"),
+            student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/internal/v1"),
             store_mode=choice("STORE_MODE", "mock", ("mock", "live")),
             store_base_url=s("STORE_BASE_URL").rstrip("/"),
+            dining_mode=choice("DINING_MODE", "mock", ("mock", "live", "off")),
+            dining_base_url=s("DINING_BASE_URL").rstrip("/"),
             docs_api_base=_prefix(env, "DOCS_API_BASE", "/api/v1") or "/api/v1",
             http_timeout_connect=f("HTTP_TIMEOUT_CONNECT", 3.0),
             http_timeout_read=f("HTTP_TIMEOUT_READ", 8.0),
@@ -300,6 +318,8 @@ class Settings:
             outbox_batch_size=i("OUTBOX_BATCH_SIZE", 20),
             outbox_max_attempts=i("OUTBOX_MAX_ATTEMPTS", 10),
             events_inline_dispatch=b("EVENTS_INLINE_DISPATCH", True),
+            core_event_catalog=c("CORE_EVENT_CATALOG", CORE_EVENT_CATALOG),
+            grade_direct_notification=b("GRADE_DIRECT_NOTIFICATION", False),
         )
         if not settings.database_url:
             problems.append("DATABASE_URL is required")

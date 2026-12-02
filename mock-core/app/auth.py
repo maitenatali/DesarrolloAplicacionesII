@@ -64,13 +64,16 @@ def principal_from_token(token: str) -> Principal:
     claims = decode(token)
     if claims.get("typ") == "refresh":
         raise Unauthorized("Token inválido.", code="AUTH_TOKEN_INVALID")
-    is_service = claims.get("kind") == "service"
+    # CORE real: un token de servicio trae `service=<módulo>` y `sub=service:<módulo>` (no trae `kind`).
+    sub = str(claims.get("sub", ""))
+    service = claims.get("service") or (sub.split(":", 1)[1] if sub.startswith("service:") else None)
+    is_service = bool(service) or claims.get("kind") == "service"
     return Principal(
-        user_id=str(claims.get("sub", "")),
+        user_id=sub,
         roles=frozenset(claims.get("roles") or []),
         permissions=frozenset(claims.get("permissions") or []),
         is_service=is_service,
-        service=claims.get("service") if is_service else None,
+        service=service if is_service else None,
     )
 
 
@@ -101,7 +104,7 @@ def require_auth(fn):
 
 
 def require_service_token(fn):
-    """Cualquier token de servicio (kind=service), emitido por /internal/v1/service-auth/token."""
+    """Cualquier token de servicio (claim `service`), emitido por /internal/v1/service-auth/token."""
 
     @wraps(fn)
     def wrapper(*args, **kwargs):

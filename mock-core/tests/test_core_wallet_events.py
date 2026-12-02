@@ -85,7 +85,8 @@ def test_store_purchase_is_paid_only_with_institutional_balance(client):
 
 
 def test_notifications_read_flow(client):
-    svc = bearer(service_token(client))
+    teacher = bearer(service_token(client))  # teacher-service no tiene notifications:write (como CORE real)
+    svc = bearer(service_token(client, ("student-service", "student-secret")))
     student = bearer(user_token(client, "juan.perez@uade.edu.ar"))
     other = bearer(user_token(client, "maria.gomez@uade.edu.ar"))
     note = {
@@ -97,6 +98,7 @@ def test_notifications_read_flow(client):
         "sourceModule": "teacher",
         "sourceReference": "grade/1",
     }
+    assert client.post("/internal/v1/notifications", json=note, headers=teacher).status_code == 403
     assert client.post("/internal/v1/notifications", json=note, headers=svc).status_code == 201
     assert client.get("/api/v1/notifications/unread-count", headers=student).get_json() == {"count": 1}
     n = client.get("/api/v1/notifications?read=false", headers=student).get_json()["items"][0]
@@ -122,10 +124,22 @@ def test_events_sink_validates_source(client):
     env = {
         "specVersion": "1.0",
         "eventId": str(uuid.uuid4()),
-        "eventType": "teacher.grade-published.v1",
+        "eventType": "teacher.exam-result.published.v1",
         "source": "teacher",
-        "data": {"x": 1},
+        "data": {
+            "studentId": JUAN,
+            "subjectId": 15,
+            "grade": 8.0,
+            "result": "APROBADO",
+            "publishedAt": "2026-10-19T15:00:00Z",
+            "examId": 7,
+        },
     }
+    # fuera del catálogo o con campos faltantes -> 400, como CORE
+    old = {**env, "eventId": str(uuid.uuid4()), "eventType": "teacher.grade-published.v1"}
+    assert client.post("/internal/v1/events", json=old, headers=teacher).get_json()["code"] == "EVENT_SCHEMA_INVALID"
+    partial = {**env, "eventId": str(uuid.uuid4()), "data": {"studentId": JUAN}}
+    assert client.post("/internal/v1/events", json=partial, headers=teacher).status_code == 400
     ok = client.post("/internal/v1/events", json=env, headers=teacher)
     assert ok.status_code == 202 and ok.get_json()["status"] == "ACCEPTED"
     assert (
@@ -134,6 +148,12 @@ def test_events_sink_validates_source(client):
     spoof = client.post("/internal/v1/events", json={**env, "eventId": str(uuid.uuid4())}, headers=student)
     assert spoof.status_code == 403 and spoof.get_json()["code"] == "EVENT_SOURCE_MISMATCH"
     items = client.get(
-        "/internal/v1/events?eventType=teacher.grade-published.v1", headers=teacher
+        "/internal/v1/events?eventType=teacher.exam-result.published.v1", headers=teacher
     ).get_json()["items"]
     assert [e["eventId"] for e in items] == [env["eventId"]]
+    # como el broker de CORE: el evento se convierte en UN aviso EXAM_RESULT_PUBLISHED al alumno
+    student = bearer(user_token(client, "juan.perez@uade.edu.ar"))
+    notes = client.get("/api/v1/notifications", headers=student).get_json()["items"]
+    assert [(n["type"], n["actionUrl"]) for n in notes] == [
+        ("EXAM_RESULT_PUBLISHED", "/student/subjects/15/results/7")
+    ]

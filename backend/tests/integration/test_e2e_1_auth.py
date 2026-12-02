@@ -7,6 +7,8 @@ El login, el refresh, la billetera y las notificaciones se prueban en `mock-core
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import jwt as pyjwt
 from freezegun import freeze_time
 
@@ -71,5 +73,15 @@ def test_e2e_authentication_and_authorization(e2e_app, seeded_with_acta, core_ke
     # un módulo no habilitado no entra
     stranger = mint_token(core_key, sub="library-service", kind="service", service="library")
     assert c.get(f"/api/v1/students/{STUDENT_ID}/results", headers=bearer(stranger)).status_code == 403
+    # token de servicio con la forma REAL de CORE: sin `kind`, sub=service:<módulo>, roles=[] (I-15)
+    real_svc = mint_token(core_key, sub="service:student", kind="", service="student")
+    assert c.get(f"/api/v1/students/{STUDENT_ID}/results", headers=bearer(real_svc)).status_code == 200
+    only_sub = mint_token(core_key, sub="service:student", kind="")
+    assert c.get(f"/api/v1/students/{STUDENT_ID}/results", headers=bearer(only_sub)).status_code == 200
+    # el propio alumno lee sus resultados por el gateway; otro alumno no
+    me = mint_token(core_key, sub=STUDENT_ID, roles=("STUDENT",))
+    assert c.get(f"/api/v1/students/{STUDENT_ID}/results", headers=bearer(me)).status_code == 200
+    other_student = mint_token(core_key, sub=str(uuid4()), roles=("STUDENT",))
+    assert c.get(f"/api/v1/students/{STUDENT_ID}/results", headers=bearer(other_student)).status_code == 403
     # un token de servicio no es un docente
     assert c.get("/api/v1/courses", headers=bearer(svc)).status_code == 403

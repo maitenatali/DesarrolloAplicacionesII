@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useGetNotificationsQuery, useMarkAllNotificationsReadMutation, useMarkNotificationMutation } from '../api/api';
 import { toApiError } from '../api/baseQuery';
 import AppShell from '../components/AppShell';
+import { actionLink } from '../lib/actionLink';
 import * as I from '../components/icons.generated';
 import { isoLongDate, isoTime } from '../lib/format';
 import useLockScroll from '../lib/useBodyClass';
@@ -34,6 +35,7 @@ export default function Notifications() {
   const [page, setPage] = useState(1);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [detail, setDetail] = useState(null);
+  const link = actionLink(detail?.actionUrl);
   const [toast, showToast] = useToast(3000);
   useLockScroll(confirmOpen || !!detail);
 
@@ -181,10 +183,21 @@ export default function Notifications() {
                 <strong>{CAT_LABEL[detail.cat]}</strong>
               </div>
             </div>
-            {detail.actionUrl?.startsWith('/') && !detail.actionUrl.startsWith('/student') && (
-              <button className="btn-primary" style={{ marginTop: 16 }} onClick={() => navigate(detail.actionUrl)}>
+            {link?.kind === 'internal' && (
+              <button className="btn-primary" style={{ marginTop: 16 }} onClick={() => navigate(link.to)}>
                 Ver más
               </button>
+            )}
+            {link?.kind === 'external' && (
+              <a
+                className="btn-primary"
+                style={{ marginTop: 16, display: 'inline-block', textDecoration: 'none' }}
+                href={link.href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Ver más
+              </a>
             )}
           </div>
         )}

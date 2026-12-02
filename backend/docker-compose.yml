@@ -40,6 +40,7 @@ services:
       CORE_JWKS_URL: http://mock-core:8090/.well-known/jwks.json
       CORE_SERVICE_CLIENT_ID: teacher-service
       CORE_SERVICE_CLIENT_SECRET: "${CORE_SERVICE_CLIENT_SECRET:-teacher-secret}"
+      JWT_ISSUER: uadenet-core   # `iss` del CORE simulado (el default es el de CORE real)
       # Vecinos: Gestión Académica y Backoffice, también por HTTP (token de servicio de CORE)
       INTEGRATIONS_MODE: live
       ACADEMIC_MODE: live
@@ -69,6 +70,7 @@ services:
       CORE_JWKS_URL: http://mock-core:8090/.well-known/jwks.json
       CORE_SERVICE_CLIENT_ID: teacher-service
       CORE_SERVICE_CLIENT_SECRET: "${CORE_SERVICE_CLIENT_SECRET:-teacher-secret}"
+      JWT_ISSUER: uadenet-core
       INTEGRATIONS_MODE: live
       ACADEMIC_MODE: live
       CORE_EVENTS_MODE: live

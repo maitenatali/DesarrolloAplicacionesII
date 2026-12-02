@@ -32,7 +32,7 @@ from app.security.principal import Principal
 from app.services import event_service, locks, rules
 from app.services.course_service import attendance_by_student, course_marks, load_roster
 from app.services.exam_service import load_exam
-from app.time import now_local
+from app.time import now_local, now_utc
 
 _Q = Decimal("0.01")
 
@@ -224,29 +224,31 @@ def upsert_grades(
             )
         )
     if changed_grades:
-        event_service.enqueue(
-            db.session,
-            EVENT_TYPES.grade_published,
-            f"exam/{exam_id}",
-            {
-                "courseId": course_id,
-                "examId": exam_id,
-                "examType": exam.tipo,
-                "grades": [
-                    {
-                        "studentId": sid,
-                        "grade": float(g),
-                        "status": "APROBADO" if g >= cfg.passing_grade else "DESAPROBADO",
-                    }
-                    for sid, g in changed_grades
-                ],
-            },
-            actor_id=access.teacher_id,
-        )
-        # TPO §1: the student gets a real-time notification linking to the subject + exam result.
+        # Catálogo de CORE: un evento por alumno. CORE arma con él el aviso EXAM_RESULT_PUBLISHED al alumno
+        # (tiempo real por Socket.IO), así que el aviso de nota sale por un solo camino (I-01).
+        published_at = now_utc().isoformat().replace("+00:00", "Z")
+        subject_id = access.detail.subject.id
+        for sid, g in changed_grades:
+            event_service.enqueue(
+                db.session,
+                EVENT_TYPES.exam_result_published,
+                f"exam/{exam_id}/student/{sid}",
+                {
+                    "studentId": sid,
+                    "subjectId": subject_id,
+                    "grade": float(g),
+                    "result": "APROBADO" if g >= cfg.passing_grade else "DESAPROBADO",
+                    "publishedAt": published_at,
+                    "courseId": course_id,
+                    "examId": exam_id,
+                    "examType": exam.tipo,
+                },
+                actor_id=access.teacher_id,
+            )
+        # Aviso directo por REST: solo si se habilita (CORE no da notifications:write a teacher y duplicaría).
         subject = access.detail.subject.name
         base = cfg.student_portal_base_url
-        for sid, g in changed_grades:
+        for sid, g in changed_grades if cfg.grade_direct_notification else ():
             event_service.enqueue_notification(
                 db.session,
                 user_id=sid,

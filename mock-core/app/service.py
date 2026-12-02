@@ -49,6 +49,17 @@ from .schemas import (
     WalletTxPage,
 )
 
+# Permisos de los tokens de servicio, como el seed de CORE real (prisma/seed.ts): teacher NO tiene
+# notifications:write (su aviso de nota sale del evento del catálogo).
+DEFAULT_SERVICE_PERMISSIONS = ("notifications:write", "events:publish", "wallet:debit", "wallet:credit")
+SERVICE_PERMISSIONS = {"teacher": ("events:publish", "backoffice:people:read")}
+
+# Catálogo de eventos de CORE (contracts/events/catalog.json) para los tipos teacher.*: campos obligatorios.
+TEACHER_EVENT_CATALOG = {
+    "teacher.exam-result.published.v1": ("studentId", "subjectId", "grade", "result", "publishedAt"),
+    "teacher.attendance.recorded.v1": ("studentId", "classDate", "present"),
+}
+
 
 def _cfg():
     return current_app.extensions["settings"]
@@ -162,13 +173,13 @@ def service_token(client_id: str, client_secret: str) -> ServiceTokenResponse:
         raise Unauthorized("Credenciales de servicio inválidas.", code="AUTH_INVALID_CLIENT")
     module = client_id.removesuffix("-service")
     ttl = _cfg().access_token_ttl
+    # Igual que CORE real: sub=service:<módulo>, claim `service`, sin `kind`, y permisos por módulo.
     token = _sign(
         {
-            "sub": client_id,
-            "kind": "service",
+            "sub": f"service:{module}",
             "service": module,
             "roles": [],
-            "permissions": ["notifications:write", "events:publish", "wallet:debit", "wallet:credit"],
+            "permissions": list(SERVICE_PERMISSIONS.get(module, DEFAULT_SERVICE_PERMISSIONS)),
             "typ": "access",
         },
         ttl,
@@ -504,6 +515,14 @@ def record_event(envelope: EventEnvelope, principal: Principal) -> dict[str, str
         uuid.UUID(envelope.eventId)
     except ValueError:
         raise BadRequest("eventId debe ser un UUID.", code="EVENT_INVALID") from None
+    if envelope.source == "teacher":
+        required = TEACHER_EVENT_CATALOG.get(envelope.eventType)
+        missing = [f for f in required or () if f not in envelope.data]
+        if required is None or missing:
+            raise BadRequest(
+                f"Evento fuera del catálogo o con campos faltantes: {envelope.eventType} {missing}",
+                code="EVENT_SCHEMA_INVALID",
+            )
     if db.session.get(EventLog, envelope.eventId) is None:
         db.session.add(
             EventLog(
@@ -515,7 +534,29 @@ def record_event(envelope: EventEnvelope, principal: Principal) -> dict[str, str
             )
         )
         db.session.commit()
+        _notification_from_event(envelope)
     return {"eventId": envelope.eventId, "status": "ACCEPTED"}
+
+
+def _notification_from_event(envelope: EventEnvelope) -> None:
+    """Como el broker de CORE: el resultado de examen publicado se convierte en aviso al alumno (Socket.IO)."""
+    if envelope.eventType != "teacher.exam-result.published.v1":
+        return
+    d = envelope.data
+    try:
+        create_notification(
+            NotificationCreateRequest(
+                userId=str(d["studentId"]),
+                type="EXAM_RESULT_PUBLISHED",
+                title="Nueva calificación publicada",
+                message=f"Se publicó tu nota: {d['grade']} ({d['result']}).",
+                actionUrl=f"/student/subjects/{d['subjectId']}/results/{d.get('examId', '')}".rstrip("/"),
+                sourceModule="teacher",
+                sourceReference=envelope.eventId,
+            )
+        )
+    except (NotFound, Conflict):  # alumno desconocido para este CORE simulado, o aviso ya creado
+        pass
 
 
 def list_events(event_type: str | None, limit: int) -> list[dict]:

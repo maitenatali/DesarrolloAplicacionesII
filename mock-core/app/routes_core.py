@@ -182,6 +182,7 @@ def read_all():
 @bp.post("/internal/v1/notifications")
 @require_service_token
 def create_notification():
+    service._require_perm(g.principal, "notifications:write")  # CORE: @RequirePermissions('notifications:write')
     return _json(service.create_notification(_body(NotificationCreateRequest)), 201)
 
 

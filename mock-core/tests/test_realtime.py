@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from app.realtime import EVENT_CREATED, NAMESPACE, socketio
 
-from .conftest import JUAN, MARIA, bearer, service_token, user_token
+from .conftest import JUAN, MARIA, bearer, user_token
+from .conftest import service_token as _service_token
+
+STUDENT_CLIENT = ("student-service", "student-secret")
+
+
+def service_token(client) -> str:
+    """Un módulo con notifications:write (teacher-service no lo tiene, como en CORE real)."""
+    return _service_token(client, STUDENT_CLIENT)
 
 
 def _note(user_id: str, ref: str) -> dict:

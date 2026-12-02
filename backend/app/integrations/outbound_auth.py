@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from flask import has_request_context, request
+
 from .token_provider import TokenProvider
 
 
@@ -37,3 +39,33 @@ class ServiceTokenAuth(OutboundAuth):
 class NoAuth(OutboundAuth):
     def headers(self) -> dict[str, str]:
         return {}
+
+
+def _request_bearer() -> str:
+    if has_request_context():
+        auth = request.headers.get("Authorization", "")
+        if auth.lower().startswith("bearer "):
+            return auth
+    return ""
+
+
+class ForwardUserToken(OutboundAuth):
+    """Reenvía el `Authorization` del request que estamos atendiendo (el token del usuario logueado).
+
+    Fuera de un request (worker, reintentos) usa `fallback` (p. ej. el token de servicio), si hay.
+    Para usarlo desde un hilo, el hilo tiene que correr con `contextvars.copy_context()` del request.
+    Un 401 con el token del usuario NO invalida el token de servicio compartido.
+    """
+
+    def __init__(self, fallback: OutboundAuth | None = None):
+        self._fallback = fallback
+
+    def headers(self) -> dict[str, str]:
+        bearer = _request_bearer()
+        if bearer:
+            return {"Authorization": bearer}
+        return self._fallback.headers() if self._fallback else {}
+
+    def on_unauthorized(self) -> None:
+        if not _request_bearer() and self._fallback:
+            self._fallback.on_unauthorized()

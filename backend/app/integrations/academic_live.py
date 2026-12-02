@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import date, time
 from decimal import Decimal
 from typing import Any
@@ -84,6 +85,48 @@ def _summary(d: dict) -> CourseSummary:
         end=_date(_pick(d, "fechaFin")),
         active_enrolled=int(_pick(d, "inscriptosActivos", "inscriptos", default=0)),
     )
+
+
+def _schedule(data: dict, curso: dict) -> list[Schedule]:
+    """M9 manda el horario PLANO en `curso` (diaSemana, horaInicio, horaFin, aulaId): un curso = una franja.
+    Se acepta también una colección `horarios[]` por si GA la agrega."""
+    rows = data.get("horarios") or curso.get("horarios")
+    if not rows and _pick(curso, "diaSemana", "dia"):
+        rows = [{"id": 0, **curso}]
+    return [
+        Schedule(
+            int(h.get("id") or 0),
+            _pick(h, "aulaId"),
+            str(_pick(h, "diaSemana", "dia", default="")),
+            _time(_pick(h, "horaInicio")),
+            _time(_pick(h, "horaFin")),
+        )
+        for h in rows or []
+    ]
+
+
+def _prerequisite_rows(subject_id: int, body: Any) -> list[Prerequisite]:
+    """M9: {asignaturaId, condiciones: [{tipo, materiasCorrelativas: [{asignaturaId|id, ...}]}]}.
+    Se acepta también la lista plana [{asignaturaRequeridaId, tipo}] (formato anterior / mock)."""
+    if isinstance(body, dict):
+        out: list[Prerequisite] = []
+        for cond in body.get("condiciones") or []:
+            kind = str(_pick(cond, "tipo", "condicion", default="REGULAR"))
+            for m in cond.get("materiasCorrelativas") or []:
+                m = m if isinstance(m, dict) else {"asignaturaId": m}
+                required = _pick(m, "asignaturaId", "materiaId", "id")
+                if required is not None:
+                    out.append(Prerequisite(0, subject_id, int(required), kind))
+        return out
+    return [
+        Prerequisite(
+            int(r.get("id", 0)),
+            subject_id,
+            int(_pick(r, "asignaturaRequeridaId", "correlativaId", "prerequisiteId")),
+            str(_pick(r, "tipo", "kind", default="REGULAR")),
+        )
+        for r in body or []
+    ]
 
 
 class AcademicLive(AcademicClient):
@@ -196,16 +239,7 @@ class AcademicLive(AcademicClient):
                 for t in data.get("docentes") or []
             ],
             enrollments=enrollments,
-            schedule=[
-                Schedule(
-                    int(h.get("id", 0)),
-                    _pick(h, "aulaId"),
-                    str(_pick(h, "diaSemana", "dia", default="")),
-                    _time(_pick(h, "horaInicio")),
-                    _time(_pick(h, "horaFin")),
-                )
-                for h in data.get("horarios") or []
-            ],
+            schedule=_schedule(data, c),
         )
 
     def list_courses_for_teacher(
@@ -223,26 +257,33 @@ class AcademicLive(AcademicClient):
         if not summaries:
             return []
         with ThreadPoolExecutor(self.fanout) as pool:
-            details = list(pool.map(lambda s: self.get_course(s.id), summaries))
-        return [d for d in details if any(t.teacher_id in teacher_keys for t in d.teachers)]
+            # copy_context: cada hilo ve el request actual (para reenviar el token del docente, ACADEMIC_AUTH=user_token)
+            futures = [pool.submit(copy_context().run, self._visible_course, s.id) for s in summaries]
+            details = [f.result() for f in futures]
+        return [d for d in details if d and any(t.teacher_id in teacher_keys for t in d.teachers)]
+
+    def _visible_course(self, course_id: int) -> CourseDetail | None:
+        """Con el token del docente, GA responde 403 en los cursos que no dicta: se saltean, no cortan el listado."""
+        try:
+            return self.get_course(course_id)
+        except UpstreamError as e:
+            if e.upstream_status == 403:
+                return None
+            raise
 
     def list_prerequisites(self, subject_id: int) -> list[Prerequisite]:
-        rows = (
-            self._get_json(
-                f"/academica/asignaturas/{int(subject_id)}/correlatividades",
-                template="/academica/asignaturas/{id}/correlatividades",
-            )
-            or []
+        body = self._get_json(
+            f"/academica/asignaturas/{int(subject_id)}/correlatividades",
+            template="/academica/asignaturas/{id}/correlatividades",
         )
-        return [
-            Prerequisite(
-                int(r.get("id", 0)),
-                int(subject_id),
-                int(_pick(r, "asignaturaRequeridaId", "correlativaId", "prerequisiteId")),
-                str(_pick(r, "tipo", "kind", default="REGULAR")),
-            )
-            for r in rows
-        ]
+        try:
+            return _prerequisite_rows(int(subject_id), body)
+        except (TypeError, ValueError, AttributeError) as e:
+            raise UpstreamError(
+                "academic",
+                "Gestión Académica devolvió correlatividades con un formato inesperado.",
+                code="UPSTREAM_REJECTED",
+            ) from e
 
     # -- writes --------------------------------------------------------------
     def update_enrollment_result(

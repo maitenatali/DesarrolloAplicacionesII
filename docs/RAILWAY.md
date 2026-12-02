@@ -146,6 +146,9 @@ CORE_EVENTS_AUTH_VERIFIER=service_token
 
 # Eventos y notificaciones: se despachan apenas se confirma el cambio; el worker reintenta lo que falle
 EVENTS_INLINE_DISPATCH=true
+
+# Swagger en https://<dominio de web>/docs: detrás de nginx la API se ve en /api/v1/teacher
+DOCS_API_BASE=/api/v1/teacher
 ```
 
 | Variable | Para qué |
@@ -158,6 +161,7 @@ EVENTS_INLINE_DISPATCH=true
 | `INTEGRATIONS_MODE=live` | GA, Backoffice, eventos y notificaciones por HTTP. (Eventos/Comedor/Tienda del calendario y de "Mis compras" siguen simulados dentro del servicio) |
 | `*_AUTH_VERIFIER=service_token` | Llama a GA/Backoffice con el token de servicio de CORE (mock-core lo exige) |
 | `WEB_CONCURRENCY` | Procesos de gunicorn (default 3) |
+| `DOCS_API_BASE` | Prefijo con el que `/docs` muestra la API (`/api/v1/teacher`, porque el front la publica por el gateway) |
 
 Al desplegar, el log debe mostrar las migraciones `0001 … 0004` y luego gunicorn escuchando en `0.0.0.0:8080`.
 
@@ -248,6 +252,8 @@ curl https://$WEB/api/v1/health                          # status ok (llega a mo
 curl https://$WEB/.well-known/jwks.json                  # JWKS de CORE (RS256)
 ```
 
+Swagger de nuestra API: **`https://$WEB/docs`** (contrato en `/docs/openapi.json`). Botón *Authorize* → token de CORE.
+
 Prueba funcional en el navegador, en `https://$WEB`:
 
 1. Login con `maria.gomez@uade.edu.ar` / `Uade2026!` → Inicio con cursos (cursos = Gestión Académica por HTTP; nombre = Backoffice por HTTP).
@@ -277,17 +283,62 @@ Prueba funcional en el navegador, en `https://$WEB`:
 
 ---
 
-## 8. Pasar a los módulos reales (cuando estén disponibles)
+## 8. Conectar con los módulos REALES (CORE, Backoffice, Tienda)
 
-No hay que tocar código: se cambian variables del `teacher-service`/`outbox-worker` y del `web`.
+Swaggers de referencia: [CORE](https://core-api-production-e458.up.railway.app/docs) ·
+[Tienda](https://modulo5daa2-production.up.railway.app/docs) ·
+[Backoffice](https://frontend-production-d79fc.up.railway.app/docs/swagger-ui/index.html).
+No hay que tocar código: se cambian variables. **Gestión Académica todavía no tiene swagger** (ver abajo).
 
-| Qué | Variable | Valor real |
-|---|---|---|
-| CORE | `CORE_BASE_URL`, `CORE_JWKS_URL` | `https://core-api-production-e458.up.railway.app` y `…/.well-known/jwks.json` |
-| Credenciales de servicio | `CORE_SERVICE_CLIENT_ID`/`SECRET` | Las que entregue el equipo de CORE para el módulo `teacher` |
-| Gestión Académica | `ACADEMIC_BASE_URL` | URL del módulo (o el gateway de CORE) |
-| Backoffice (directorio) | `STUDENT_DIRECTORY_BASE_URL` | URL del módulo |
-| Front | `CORE_URL` en `web` | URL de CORE (nginx reenvía auth, wallet, notificaciones y `/socket.io`) |
+### `teacher-service` y `outbox-worker`
 
-Quedan pendientes de contrato (ver `docs/SYSTEM-DESIGN.md`): Eventos, Comedor y Tienda llegan por eventos de CORE
-(`store.purchase.completed.v1`, `dining.reservation.*`), no por REST; hoy se simulan dentro del teacher-service.
+```env
+# CORE real
+CORE_BASE_URL=https://core-api-production-e458.up.railway.app
+CORE_JWKS_URL=${{CORE_BASE_URL}}/.well-known/jwks.json
+CORE_SERVICE_CLIENT_ID=teacher-service            # el que les dé el equipo de CORE
+CORE_SERVICE_CLIENT_SECRET=<el de CORE>
+JWT_ISSUER=                                        # vacío hasta ver un token real (iss/aud de CORE sin confirmar)
+JWT_AUDIENCE=
+CORE_EVENTS_MODE=live
+NOTIFICATIONS_MODE=live
+
+# Backoffice real: ficha de personas (nombre, legajo). Backend directo, con token de servicio de CORE
+STUDENT_DIRECTORY_MODE=live
+STUDENT_DIRECTORY_BASE_URL=https://backend-production-e464.up.railway.app
+STUDENT_DIRECTORY_AUTH_VERIFIER=service_token
+# (por el gateway de CORE sería BASE=https://core-api-production-e458.up.railway.app/api/v1/backoffice y STUDENT_DIRECTORY_PATH_PREFIX= vacío)
+
+# Tienda real: "Mis compras" = GET /api/v1/orders/me con el token del propio docente (no de servicio)
+STORE_MODE=live
+STORE_BASE_URL=https://modulo5daa2-production.up.railway.app
+
+# Gestión Académica: sigue siendo mock-core (sin contrato real todavía). Sus tokens ya no son los de CORE:
+ACADEMIC_AUTH_VERIFIER=none
+RUN_SEED=false          # solo teacher-service: los datos demo usan UUID que no existen en el Backoffice real
+```
+
+### `mock-core` (solo hace de Gestión Académica)
+```env
+NEIGHBORS_AUTH=none     # GA simulado abierto: no puede validar tokens de servicio firmados por el CORE real
+```
+
+### `web`
+```env
+CORE_URL=https://core-api-production-e458.up.railway.app
+SOCKET_HOST_MODE=upstream      # el WebSocket llega a CORE con SU Host (el edge de Railway enruta por Host)
+```
+Si nginx no resolviera el nombre público de CORE con `NGINX_RESOLVER=[fd12::10]`, generá un dominio público para
+`teacher-service` y usalo en `TEACHER_SERVICE_URL` (`https://…`), con `NGINX_RESOLVER=1.1.1.1`.
+Si CORE rechazara el WebSocket por `Origin`, hay que pedirles que permitan el dominio de `web`.
+
+### Qué esperar con los módulos reales
+| Módulo | Estado |
+|---|---|
+| CORE: login, refresh, wallet, notificaciones, JWKS | Contrato verificado contra el swagger. Falta probar con credenciales reales |
+| CORE: eventos `teacher.*.v1` | CORE valida un **catálogo** de eventos: pedir que den de alta los 6 tipos de `backend/app/constants.py`. Si no, se rechazan con 400 y quedan `FAILED` |
+| CORE: Socket.IO | El namespace `/notifications` existe; el handshake con token real está sin probar |
+| Backoffice | `GET /users/{id}` devuelve los campos que usamos. Requiere token de servicio con permiso de lectura |
+| Tienda | `GET /orders/me` exige el JWT de CORE (sin token: `401 AUTH_TOKEN_REQUIRED`). Solo se muestran órdenes `COMPLETED` |
+| **Gestión Académica** | **Sin contrato.** Su planilla no tiene comisiones, inscriptos, docente por comisión ni cómo devolver resultados de actas. Con usuarios reales, "Mis cursos" queda vacío hasta tener GA real |
+| Eventos / Comedor | Llegan por eventos de CORE (sin REST): siguen simulados |

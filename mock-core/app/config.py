@@ -11,6 +11,12 @@ def _csv(value: str) -> tuple[str, ...]:
     return tuple(p.strip() for p in value.split(",") if p.strip())
 
 
+def _neighbors_auth(value: str) -> str:
+    if value not in ("service_token", "none"):
+        raise RuntimeError(f"NEIGHBORS_AUTH debe ser service_token o none (recibido {value!r})")
+    return value
+
+
 def _bool(value: str, default: bool) -> bool:
     v = value.strip().lower()
     if not v:
@@ -31,6 +37,9 @@ class Settings:
     service_clients: tuple[str, ...] = ()  # "clientId:secret" (un par por módulo que llama a CORE)
     mock_dataset: str = "demo"  # base = fixtures mínimas | demo = datos realistas
     seed_on_start: bool = True
+    # Gestión Académica / Backoffice simulados: service_token = exigen token de servicio de ESTE mock-core;
+    # none = abiertos (para usar CORE real con GA simulado, cuyos tokens este mock no puede validar).
+    neighbors_auth: str = "service_token"
     cors_origins: tuple[str, ...] = ()
     cookie_secure: bool = False
     cookie_samesite: str = "Lax"
@@ -70,6 +79,7 @@ class Settings:
             service_clients=_csv(s("SERVICE_CLIENTS")),
             mock_dataset=dataset,
             seed_on_start=_bool(s("SEED_ON_START"), True),
+            neighbors_auth=_neighbors_auth(s("NEIGHBORS_AUTH", "service_token")),
             cors_origins=_csv(s("CORS_ORIGINS")),
             cookie_secure=_bool(s("COOKIE_SECURE"), app_env == "production"),
             cookie_samesite=s("COOKIE_SAMESITE", "Lax"),

@@ -1,6 +1,19 @@
 import { fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import { sessionEnded, sessionStarted } from '../features/auth/authSlice';
 
+/** Mensaje por código de estado HTTP cuando el servicio no manda un problem+json con `detail`. */
+export const STATUS_MESSAGES = {
+  400: 'La solicitud no es válida. Revisá los datos e intentá nuevamente.',
+  401: 'Tu sesión venció. Volvé a iniciar sesión.',
+  403: 'No tenés permisos para realizar esta acción.',
+  404: 'No encontramos lo que buscabas.',
+  409: 'La operación entra en conflicto con datos existentes.',
+  429: 'Demasiados intentos. Esperá un momento e intentá de nuevo.',
+  502: 'Un módulo de UADEnet no respondió correctamente. Intentá nuevamente en unos minutos.',
+  503: 'El servicio no está disponible por el momento. Intentá nuevamente en unos minutos.',
+  504: 'Un módulo de UADEnet tardó demasiado en responder. Intentá nuevamente.',
+};
+
 /** Error normalizado a partir de application/problem+json (CORE y teacher-service usan el mismo formato). */
 export function toApiError(error) {
   if (!error) return null;
@@ -10,7 +23,7 @@ export function toApiError(error) {
   if (!detail) {
     detail = status === 0 || error.status === 'FETCH_ERROR'
       ? 'No se pudo conectar con el servidor. Verificá tu conexión e intentá nuevamente.'
-      : 'Ocurrió un error inesperado. Intentá nuevamente.';
+      : STATUS_MESSAGES[status] || 'Ocurrió un error inesperado. Intentá nuevamente.';
   }
   return { status, code: data.code || null, detail, correlationId: data.correlationId || null, errors: data.errors || null };
 }

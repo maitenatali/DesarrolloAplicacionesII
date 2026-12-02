@@ -10,18 +10,23 @@ from .http import HttpClient
 
 
 class StudentDirectoryLive(StudentDirectoryClient):
-    """Backoffice user directory (module 8): GET {BACKOFFICE}/api/v1/users/{userId}, service token.
+    """Backoffice user directory (module 8): GET {BACKOFFICE}{prefix}/users/{userId}, service token.
+
+    Backend directo (swagger de Backoffice, servers[2]): BASE=https://backend-production-e464.up.railway.app, prefijo /api/v1.
 
     Response: {userId, email, firstName, lastName, documentId, fileNumber, roles, status, siteId, careerId}.
     Backoffice has no batch-by-ids endpoint, so ids are fetched in parallel; 404 = unknown id (absent).
     """
 
-    def __init__(self, http: HttpClient, concurrency: int = 6):
+    def __init__(self, http: HttpClient, concurrency: int = 6, path_prefix: str = "/api/v1"):
         self.http = http
         self.concurrency = concurrency
+        self.path_prefix = path_prefix
 
     def _one(self, sid: str) -> StudentProfile | None:
-        resp = self.http.request("GET", f"/api/v1/users/{sid}", template="/api/v1/users/{userId}")
+        resp = self.http.request(
+            "GET", f"{self.path_prefix}/users/{sid}", template=f"{self.path_prefix}/users/{{userId}}"
+        )
         if resp.status_code == 404:
             return None
         if resp.status_code >= 400:

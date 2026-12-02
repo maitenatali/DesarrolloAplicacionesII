@@ -27,6 +27,7 @@ Las rutas de GA y Backoffice exigen un **token de servicio** de CORE (como en el
 | `PORT` | `8090` | Puerto HTTP (Railway lo inyecta) |
 | `SERVICE_CLIENTS` | vacío | Pares `clientId:secret` separados por coma. El teacher-service usa `teacher-service:<secret>` |
 | `MOCK_DATASET` | `demo` | `demo` = datos realistas, `base` = mínimos |
+| `NEIGHBORS_AUTH` | `service_token` | `none` deja `/ga` y `/backoffice` abiertos: sirve cuando CORE es el real y este mock solo hace de Gestión Académica |
 | `SEED_ON_START` | `true` | Crea usuarios y billeteras de ejemplo al arrancar (idempotente) |
 | `APP_ENV` | `development` | `production` activa cookie `Secure` |
 | `COOKIE_SECURE` / `COOKIE_SAMESITE` | según `APP_ENV` / `Lax` | Cookie del refresh token |

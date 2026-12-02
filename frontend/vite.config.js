@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
   const core = env.CORE_URL || 'http://localhost:8090';
   // El orden importa: primero el gateway del Portal Docente, después CORE.
   const proxy = {
+    '/docs': { target: teacher, changeOrigin: true }, // Swagger del teacher-service
     '/api/v1/teacher': { target: teacher, changeOrigin: true, rewrite: (p) => p.replace(/^\/api\/v1\/teacher/, '/api/v1') },
     '/api/v1': { target: core, changeOrigin: true },
     '/.well-known': { target: core, changeOrigin: true },

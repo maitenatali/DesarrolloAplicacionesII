@@ -66,11 +66,23 @@ def create_app(
     register_gateway_hmac(app)
     _register_cors(app, cfg.cors_origins)
 
-    from app.routes import actas, attendance, calendar, courses, exams, grades, health, results, students
+    from app.routes import (
+        actas,
+        attendance,
+        calendar,
+        courses,
+        docs,
+        exams,
+        grades,
+        health,
+        results,
+        students,
+    )
     from app.services.event_service import register_inline_dispatch
 
     for module in (health, courses, exams, grades, attendance, actas, results, students, calendar):
         app.register_blueprint(module.bp, url_prefix="/api/v1")
+    app.register_blueprint(docs.bp)  # Swagger en /docs (sin prefijo, como CORE y los demás módulos)
     register_error_handlers(app)
     register_inline_dispatch(app)
     spec.register(app)  # SpecTree -> /apidocs/swagger, /apidocs/openapi.json

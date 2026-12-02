@@ -17,6 +17,6 @@ COPY --from=build /app/dist /usr/share/nginx/html
 ENV PORT=80 \
     TEACHER_SERVICE_URL=http://api:8080 \
     CORE_URL=http://mock-core:8090 \
-    NGINX_RESOLVER=127.0.0.11
+    NGINX_RESOLVER=127.0.0.11 \n    SOCKET_HOST_MODE=public
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:${PORT}/healthz || exit 1

@@ -11,6 +11,7 @@ from .academic_live import AcademicLive
 from .academic_mock import AcademicMock
 from .base import AcademicClient, CampusClient, CoreEventsClient, NotificationsClient, StudentDirectoryClient
 from .campus_mock import CampusMock
+from .campus_store_live import ForwardUserToken, StoreLive
 from .core_events_live import CoreEventsLive
 from .core_events_mock import CoreEventsMock
 from .http import HttpClient
@@ -89,7 +90,8 @@ def build_integrations(cfg: Settings) -> Integrations:
                 _auth(cfg.student_directory_auth, cfg.student_directory_static_token, provider),
                 timeout=timeout,
                 max_retries=cfg.http_max_retries,
-            )
+            ),
+            path_prefix=cfg.student_directory_path_prefix,
         )
     else:
         directory = StudentDirectoryMock(mock_data(cfg.mock_dataset))
@@ -107,6 +109,19 @@ def build_integrations(cfg: Settings) -> Integrations:
     else:
         notifications = NotificationsMock()
 
+    campus: CampusClient = CampusMock()
+    if cfg.store_mode == "live":
+        campus = StoreLive(
+            HttpClient(
+                "store",
+                cfg.store_base_url,
+                ForwardUserToken(),
+                timeout=timeout,
+                max_retries=cfg.http_max_retries,
+            ),
+            rest=campus,
+        )
+
     return Integrations(
         academic,
         events,
@@ -116,11 +131,12 @@ def build_integrations(cfg: Settings) -> Integrations:
             "coreEvents": cfg.core_events_mode,
             "studentDirectory": cfg.student_directory_mode,
             "notifications": cfg.notifications_mode,
-            "campus": "mock",  # TODO(Eventos/Comedor/Tienda): live adapters when modules are connected
+            # Tienda real (compras). TODO(Eventos/Comedor): llegan por eventos de CORE, sin REST: siguen simulados.
+            "campus": "store:live" if cfg.store_mode == "live" else "mock",
             "core": "external",  # CORE (real o el servicio mock-core) siempre se consume por HTTP
         },
         notifications,
-        CampusMock(),
+        campus,
     )
 
 

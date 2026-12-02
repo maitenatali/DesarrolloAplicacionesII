@@ -17,6 +17,7 @@ import threading
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from functools import wraps
 from types import ModuleType
 
 from flask import Blueprint, current_app, jsonify, request
@@ -25,6 +26,20 @@ from .auth import require_service_token
 from .ecosystem import fixtures, fixtures_demo
 from .ecosystem.base import CourseDetail, Enrollment, Period
 from .errors import BadRequest, NotFound
+
+
+def neighbors_auth(fn):
+    """Token de servicio de este mock-core, salvo NEIGHBORS_AUTH=none (GA/Backoffice abiertos)."""
+    guarded = require_service_token(fn)
+
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if current_app.extensions["settings"].neighbors_auth == "none":
+            return fn(*args, **kwargs)
+        return guarded(*args, **kwargs)
+
+    return wrapper
+
 
 ga = Blueprint("ga", __name__, url_prefix="/ga")
 backoffice = Blueprint("backoffice", __name__, url_prefix="/backoffice")
@@ -118,13 +133,13 @@ def course_detail_json(d: CourseDetail) -> dict:
 
 # ── Gestión Académica ───────────────────────────────────────────────────────────────────────
 @ga.get("/planificacion/periodos")
-@require_service_token
+@neighbors_auth
 def periods():
     return jsonify([period_json(p) for p in state().periods])
 
 
 @ga.get("/planificacion/turnos-examen")
-@require_service_token
+@neighbors_auth
 def exam_turns():
     return jsonify(
         [
@@ -142,7 +157,7 @@ def exam_turns():
 
 
 @ga.get("/planificacion/cursos")
-@require_service_token
+@neighbors_auth
 def courses():
     period = request.args.get("periodoId", type=int)
     teacher = request.args.get("docenteId")
@@ -156,7 +171,7 @@ def courses():
 
 
 @ga.get("/planificacion/cursos/<int:course_id>")
-@require_service_token
+@neighbors_auth
 def course(course_id: int):
     c = state().courses.get(course_id)
     if c is None:
@@ -165,7 +180,7 @@ def course(course_id: int):
 
 
 @ga.get("/academica/asignaturas/<int:subject_id>/correlatividades")
-@require_service_token
+@neighbors_auth
 def prerequisites(subject_id: int):
     return jsonify(
         [
@@ -177,7 +192,7 @@ def prerequisites(subject_id: int):
 
 
 @ga.put("/planificacion/cursos/<int:course_id>/inscripciones/<string:student_id>")
-@require_service_token
+@neighbors_auth
 def update_enrollment(course_id: int, student_id: str):
     body = request.get_json(silent=True) or {}
     status = body.get("estado")
@@ -213,7 +228,7 @@ def update_enrollment(course_id: int, student_id: str):
 
 # ── Backoffice: directorio de usuarios ─────────────────────────────────────────────────────
 @backoffice.get("/api/v1/users/<string:user_id>")
-@require_service_token
+@neighbors_auth
 def user(user_id: str):
     p = state().profiles.get(user_id)
     if p is None:

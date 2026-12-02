@@ -57,3 +57,18 @@ def test_backoffice_user_directory(client):
     p = client.get(f"{BO}/api/v1/users/{MARIA}", headers=h).get_json()
     assert p["userId"] == MARIA and p["firstName"] == "María" and p["fileNumber"] == "D-1001"
     assert client.get(f"{BO}/api/v1/users/no-existe", headers=h).status_code == 404
+
+
+def test_neighbors_can_run_open_for_a_real_core(tmp_path):
+    """Con CORE real los tokens de servicio los firma OTRO JWKS: el mock no puede validarlos -> NEIGHBORS_AUTH=none."""
+    from app import create_app, keys
+    from app.config import Settings
+
+    keys.reset_cache()
+    cfg = Settings(
+        database_url=f"sqlite:///{tmp_path / 'open.db'}", mock_dataset="base", neighbors_auth="none"
+    )
+    c = create_app(cfg).test_client()
+    assert c.get(f"{GA}/planificacion/periodos").status_code == 200
+    assert c.get(f"{BO}/api/v1/users/{JUAN}").status_code == 200
+    assert c.get("/api/v1/wallets/me").status_code == 401  # CORE sigue protegido

@@ -14,13 +14,19 @@ export default function RealtimeNotifications() {
 
   useEffect(() => {
     const refresh = () => dispatch(api.util.invalidateTags(['Notification']));
+    let lastAuthCheck = 0;
     return startNotificationsSocket({
       getToken: () => store.getState().auth.accessToken,
       onCreated: refresh,
       onConnected: refresh,
       // Token vencido: una consulta autenticada dispara el refresh (solo con 401, nunca desloguea por una caída de red)
       // y el reintento automático del socket ya toma el token nuevo.
-      onAuthError: () => dispatch(api.endpoints.getUnreadCount.initiate(undefined, { forceRefetch: true })),
+      // Como mucho una vez cada 30 s: si el servidor está caído no se debe generar una tormenta de requests.
+      onAuthError: () => {
+        if (Date.now() - lastAuthCheck < 30000) return;
+        lastAuthCheck = Date.now();
+        dispatch(api.endpoints.getUnreadCount.initiate(undefined, { forceRefetch: true }));
+      },
     });
   }, [dispatch, store]);
 

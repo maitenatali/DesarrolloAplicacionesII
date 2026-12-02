@@ -24,6 +24,14 @@ def _db_url(url: str) -> str:
     return url
 
 
+def _prefix(env: Mapping[str, str], name: str, default: str) -> str:
+    """Prefijo de ruta: sin barra final; vacío es válido si la variable está definida (ej. gateway de CORE)."""
+    if name not in env:
+        return default
+    raw = env[name].strip().rstrip("/")
+    return raw if not raw or raw.startswith("/") else "/" + raw
+
+
 def _csv(value: str) -> tuple[str, ...]:
     return tuple(p.strip() for p in value.split(",") if p.strip())
 
@@ -82,6 +90,13 @@ class Settings:
     academic_base_url: str = ""
     academic_supports_teacher_filter: bool = False
     student_directory_base_url: str = ""
+    # Backoffice directo: <BASE>/api/v1/users/{id}. Por el gateway de CORE: BASE=<core>/api/v1/backoffice y prefijo vacío.
+    student_directory_path_prefix: str = "/api/v1"
+    store_mode: str = "mock"  # Tienda del Campus (historial de compras); eventos/comedor siguen simulados
+    store_base_url: str = ""
+    docs_api_base: str = (
+        "/api/v1"  # prefijo con el que se ve la API en /docs (detrás del gateway: /api/v1/teacher)
+    )
     http_timeout_connect: float = 3.0
     http_timeout_read: float = 8.0
     http_max_retries: int = 2
@@ -247,6 +262,10 @@ class Settings:
             academic_base_url=s("ACADEMIC_BASE_URL").rstrip("/"),
             academic_supports_teacher_filter=b("ACADEMIC_SUPPORTS_TEACHER_FILTER", False),
             student_directory_base_url=s("STUDENT_DIRECTORY_BASE_URL").rstrip("/"),
+            student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/api/v1"),
+            store_mode=choice("STORE_MODE", "mock", ("mock", "live")),
+            store_base_url=s("STORE_BASE_URL").rstrip("/"),
+            docs_api_base=_prefix(env, "DOCS_API_BASE", "/api/v1") or "/api/v1",
             http_timeout_connect=f("HTTP_TIMEOUT_CONNECT", 3.0),
             http_timeout_read=f("HTTP_TIMEOUT_READ", 8.0),
             http_max_retries=i("HTTP_MAX_RETRIES", 2),
@@ -275,6 +294,8 @@ class Settings:
         ):
             if mode_ == "live" and not m:
                 problems.append(f"{name} is required when its mode is live")
+        if settings.store_mode == "live" and not settings.store_base_url:
+            problems.append("STORE_BASE_URL is required when STORE_MODE=live")
         if settings.auth_verifier == "jwt" and not settings.core_jwks_url:
             problems.append(
                 "CORE_JWKS_URL is required when AUTH_VERIFIER=jwt (e.g. <CORE>/.well-known/jwks.json)"

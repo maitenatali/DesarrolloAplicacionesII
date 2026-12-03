@@ -594,11 +594,24 @@ def test_directory_live(caplog):
         )
         m.get(f"{base}/internal/v1/users/{unknown}", status_code=404)
         d = StudentDirectoryLive(HttpClient("student-directory", base, StaticBearer("t"), max_retries=0))
-        got = d.get_profiles([juan, unknown])
+        with _captured(caplog, "app.integrations.student_directory_live"):
+            got = d.get_profiles([juan, unknown])
+        assert any(r.message == "directory_user_not_found" for r in caplog.records)
         assert set(got) == {juan}
         assert got[juan].full_name == "Juan Pérez" and got[juan].file_number == "1102345"
         assert got[juan].document == "40123456"
         assert d.get_profiles([]) == {}
-        m.get(f"{base}/internal/v1/users/{juan}", status_code=500)
-        with pytest.raises(StudentDirectoryUnavailable):
-            d.get_profiles([juan])
+        m.get(f"{base}/internal/v1/users/alumno-1001", status_code=400)  # id que no es UUID (AC-11)
+        assert set(d.get_profiles([juan, unknown, "alumno-1001"])) == {juan}
+        for failure in (
+            {"status_code": 401},
+            {"status_code": 403},
+            {"status_code": 500},
+            {"exc": requests.Timeout},
+        ):
+            route = m.get(f"{base}/internal/v1/users/{juan}", **failure)
+            with pytest.raises(StudentDirectoryUnavailable):
+                d.get_profiles([juan])
+            if failure.get("status_code") == 401:
+                # StaticBearer.on_unauthorized no renueva nada, pero HttpClient reintenta el GET una vez
+                assert route.call_count == 2

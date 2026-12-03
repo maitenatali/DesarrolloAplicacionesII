@@ -319,6 +319,46 @@ def test_missing_profile_uses_placeholder_and_warns(client, seeded, integ):
     assert row["studentName"] == "d4b2f1e3-6c7a-4d8b-9eaf-102b3c4d5e58" and row["studentFileNumber"] == "S/D"
 
 
+def test_backoffice_400_is_profile_missing_not_an_error(client, seeded, integ, monkeypatch):
+    """AC-11/AC-12: Backoffice responde 400 a un id del padrón que no reconoce: el acta sale igual,
+    con todas las filas, y ese alumno figura como "no encontrado" (mismo trato que un 404)."""
+    import requests_mock
+
+    from app.integrations.http import HttpClient
+    from app.integrations.outbound_auth import StaticBearer
+    from app.integrations.student_directory_live import StudentDirectoryLive
+
+    base = "https://backoffice.test"
+    rejected = "d4b2f1e3-6c7a-4d8b-9eaf-102b3c4d5e58"
+    eid = grade_final(client)
+    profiles = dict(integ.directory.profiles)
+    monkeypatch.setattr(
+        integ,
+        "directory",
+        StudentDirectoryLive(HttpClient("student-directory", base, StaticBearer("t"), max_retries=0)),
+    )
+    with requests_mock.Mocker() as m:
+        for sid, p in profiles.items():
+            m.get(
+                f"{base}/internal/v1/users/{sid}",
+                json={
+                    "userId": sid,
+                    "firstName": p.first_name,
+                    "lastName": p.last_name,
+                    "documentId": p.document,
+                    "fileNumber": p.file_number,
+                    "email": p.email,
+                },
+            )
+        m.get(f"{base}/internal/v1/users/{rejected}", status_code=400, json={"code": "VALIDATION_ERROR"})
+        r = gen_final(client, eid)
+    assert r.status_code == 201, r.get_json()
+    a = r.get_json()
+    assert len(a["rows"]) == 3 and a["warnings"] == [f"PROFILE_MISSING:{rejected}"]
+    row = next(x for x in a["rows"] if x["studentId"] == rejected)
+    assert row["studentFileNumber"] == "S/D"
+
+
 def test_snapshots_survive_course_changes(client, seeded, integ):
     eid = grade_final(client)
     a = gen_final(client, eid).get_json()

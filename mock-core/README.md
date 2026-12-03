@@ -13,10 +13,10 @@ URLs y credenciales en el teacher-service; no se toca código.
 | CORE: **tiempo real** | Socket.IO `/socket.io`, namespace `/notifications`, evento `notification.created` | planilla CORE v5 (WebSocket) |
 | CORE: eventos | `POST/GET /internal/v1/events` (valida `source` = módulo del token) | CORE `/docs` |
 | CORE: service auth | `POST /internal/v1/service-auth/token` | CORE `/docs` |
-| Gestión Académica | `/ga/planificacion/periodos · turnos-examen · cursos · cursos/{id}`, `PUT …/inscripciones/{alumnoId}`, `/ga/academica/asignaturas/{id}/correlatividades` | adaptador `academic_live` |
+| Gestión Académica | `/ga/planificacion/periodos · turnos-examen · cursos · cursos/{id} · docentes/{docenteId}/cursos`, `PUT …/inscripciones/{alumnoId}`, `/ga/academica/asignaturas/{id}/correlatividades` | adaptador `academic_live` |
 | Backoffice | `/backoffice/internal/v1/users/{userId}` | adaptador `student_directory_live` |
 
-Las rutas de GA y Backoffice exigen un **token de servicio** de CORE (como en el ecosistema real).
+Las rutas de GA y Backoffice exigen un **token de servicio** de CORE (como en el ecosistema real). GA responde como G9 detrás del gateway: sin token o token inválido → 401 `UNAUTHORIZED`; token de usuario o de un módulo que no es `teacher` → 403 `FORBIDDEN`.
 
 ## Variables de entorno
 

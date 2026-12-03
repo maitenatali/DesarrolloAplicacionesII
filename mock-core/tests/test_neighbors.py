@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .conftest import JUAN, MARIA, bearer, service_token, user_token
+from .conftest import JUAN, MARIA, STUDENT_CLIENT, bearer, service_token, user_token
 
 GA = "/ga"
 BO = "/backoffice"
@@ -76,3 +76,27 @@ def test_neighbors_can_run_open_for_a_real_core(tmp_path):
     assert c.get(f"{GA}/planificacion/periodos").status_code == 200
     assert c.get(f"{BO}/internal/v1/users/{JUAN}").status_code == 200
     assert c.get("/api/v1/wallets/me").status_code == 401  # CORE sigue protegido
+
+
+def test_ga_teacher_courses_route(client):
+    """G9: GET /planificacion/docentes/{docenteId}/cursos (periodoId opcional); [] si no dicta nada."""
+    h = bearer(service_token(client))
+    url = f"{GA}/planificacion/docentes/{MARIA}/cursos"
+    mine = client.get(url, headers=h).get_json()
+    assert 42 in [c["id"] for c in mine]
+    assert [c["id"] for c in client.get(f"{url}?periodoId=8", headers=h).get_json()] == [
+        c["id"] for c in mine if c["periodoId"] == 8
+    ]
+    assert client.get(f"{url}?periodoId=9999", headers=h).get_json() == []
+    nobody = client.get(f"{GA}/planificacion/docentes/{JUAN}/cursos", headers=h)
+    assert nobody.status_code == 200 and nobody.get_json() == []
+
+
+def test_ga_auth_codes_like_g9(client):
+    """Como G9: sin token o inválido → 401 UNAUTHORIZED; servicio de otro módulo → 403 FORBIDDEN."""
+    url = f"{GA}/planificacion/periodos"
+    for headers in ({}, bearer("no-es-un-jwt")):
+        r = client.get(url, headers=headers)
+        assert r.status_code == 401 and r.get_json()["code"] == "UNAUTHORIZED"
+    other = client.get(url, headers=bearer(service_token(client, STUDENT_CLIENT)))
+    assert other.status_code == 403 and other.get_json()["code"] == "FORBIDDEN"

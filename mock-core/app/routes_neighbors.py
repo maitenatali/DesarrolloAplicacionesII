@@ -6,8 +6,10 @@ así que los problemas de contrato aparecen ahora y no el día de la integració
   Gestión Académica: /ga/planificacion/...  /ga/academica/...   (ACADEMIC_BASE_URL = <mock-core>/ga)
   Backoffice:        /backoffice/internal/v1/users/{userId}       (STUDENT_DIRECTORY_BASE_URL = <mock-core>/backoffice)
 
-Ambos exigen un token de servicio de este CORE simulado (claim `service`). OJO: en el ecosistema real M9 NO acepta
-tokens de servicio en /api/v1/** (el teacher-service lo llama con el JWT del docente por el gateway de CORE).
+Ambos exigen un token de servicio de este CORE simulado (claim `service`). Como G9 real detrás del gateway
+de CORE, /ga se llama con el token de servicio del teacher-service (no con el JWT del docente) y responde
+como G9: sin token o token inválido → 401 `UNAUTHORIZED`; token de usuario o de otro módulo → 403 `FORBIDDEN`.
+"Mis cursos" del docente: GET /ga/planificacion/docentes/{docenteId}/cursos[?periodoId=P].
 El estado de las inscripciones vive en memoria: un reinicio del mock-core vuelve a los datos de ejemplo.
 """
 
@@ -23,10 +25,10 @@ from types import ModuleType
 
 from flask import Blueprint, current_app, jsonify, request
 
-from .auth import require_service_token
+from .auth import _authenticate, require_service_token
 from .ecosystem import fixtures, fixtures_demo
 from .ecosystem.base import CourseDetail, Enrollment, Period
-from .errors import BadRequest, NotFound
+from .errors import BadRequest, Forbidden, NotFound, Unauthorized
 
 
 def neighbors_auth(fn):
@@ -38,6 +40,28 @@ def neighbors_auth(fn):
         if current_app.extensions["settings"].neighbors_auth == "none":
             return fn(*args, **kwargs)
         return guarded(*args, **kwargs)
+
+    return wrapper
+
+
+def ga_auth(fn):
+    """Como G9: solo el token de servicio del teacher-service, con sus códigos (salvo NEIGHBORS_AUTH=none)."""
+
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if current_app.extensions["settings"].neighbors_auth == "none":
+            return fn(*args, **kwargs)
+        try:
+            principal = _authenticate()
+        except Unauthorized as e:
+            raise Unauthorized(e.detail, code="UNAUTHORIZED") from e
+        if not principal.is_service:
+            raise Forbidden("Solo disponible para tokens de servicio.", code="FORBIDDEN")
+        if principal.service != "teacher":
+            raise Forbidden(
+                f"El módulo {principal.service} no tiene acceso a Gestión Académica.", code="FORBIDDEN"
+            )
+        return fn(*args, **kwargs)
 
     return wrapper
 
@@ -138,13 +162,13 @@ def course_detail_json(d: CourseDetail) -> dict:
 
 # ── Gestión Académica ───────────────────────────────────────────────────────────────────────
 @ga.get("/planificacion/periodos")
-@neighbors_auth
+@ga_auth
 def periods():
     return jsonify([period_json(p) for p in state().periods])
 
 
 @ga.get("/planificacion/turnos-examen")
-@neighbors_auth
+@ga_auth
 def exam_turns():
     return jsonify(
         [
@@ -162,7 +186,7 @@ def exam_turns():
 
 
 @ga.get("/planificacion/cursos")
-@neighbors_auth
+@ga_auth
 def courses():
     period = request.args.get("periodoId", type=int)
     teacher = request.args.get("docenteId")
@@ -175,8 +199,21 @@ def courses():
     return jsonify([course_summary_json(c) for c in out])
 
 
+@ga.get("/planificacion/docentes/<string:docente_id>/cursos")
+@ga_auth
+def teacher_courses(docente_id: str):
+    period = request.args.get("periodoId", type=int)
+    out = [
+        c
+        for c in state().courses.values()
+        if (period is None or c.course.period_id == period)
+        and any(t.teacher_id == docente_id for t in c.teachers)
+    ]
+    return jsonify([course_summary_json(c) for c in out])
+
+
 @ga.get("/planificacion/cursos/<int:course_id>")
-@neighbors_auth
+@ga_auth
 def course(course_id: int):
     c = state().courses.get(course_id)
     if c is None:
@@ -185,7 +222,7 @@ def course(course_id: int):
 
 
 @ga.get("/academica/asignaturas/<int:subject_id>/correlatividades")
-@neighbors_auth
+@ga_auth
 def prerequisites(subject_id: int):
     """Forma de M9: {asignaturaId, condiciones: [{tipo, materiasCorrelativas: [{asignaturaId}]}]}."""
     by_kind: dict[str, list[dict]] = {}
@@ -201,7 +238,7 @@ def prerequisites(subject_id: int):
 
 
 @ga.put("/planificacion/cursos/<int:course_id>/inscripciones/<string:student_id>")
-@neighbors_auth
+@ga_auth
 def update_enrollment(course_id: int, student_id: str):
     body = request.get_json(silent=True) or {}
     status = body.get("estado")

@@ -101,7 +101,12 @@ def calendar(principal: Principal, q: CalendarQuery) -> CalendarDto:
                     end=r.slot_at + timedelta(minutes=60),
                     location=r.site_name,
                     source="dining",
-                    reference={"reservationId": r.reservation_id, "amount": r.amount, "status": r.status},
+                    reference={
+                        "reservationId": r.reservation_id,
+                        "amount": r.amount,
+                        "currency": r.currency,
+                        "status": r.status,
+                    },
                 )
             )
     except UpstreamError:

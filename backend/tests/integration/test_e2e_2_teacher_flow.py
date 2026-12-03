@@ -242,6 +242,8 @@ def _flow(app, core_key):
     cal = ok(c.get("/api/v1/calendar?from=2026-10-01&to=2026-12-31", headers=h))
     kinds = {i["kind"] for i in cal["items"]}
     assert kinds == {"EXAM", "EXAM_TURN", "ACADEMIC_EVENT", "DINING_RESERVATION"} and cal["degraded"] == []
+    dining = next(i for i in cal["items"] if i["kind"] == "DINING_RESERVATION")
+    assert dining["reference"]["currency"] == "ARS"  # AC-13: el monto viaja con su moneda
     assert c.get("/api/v1/calendar?from=2026-10-10&to=2026-10-01", headers=h).status_code == 400
     purchases = ok(c.get("/api/v1/purchases", headers=h))
     assert (

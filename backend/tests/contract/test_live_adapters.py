@@ -269,12 +269,50 @@ def test_401_invalidates_service_token_and_retries_once():
                 {"json": {"accessToken": "t2", "expiresIn": 900}},
             ],
         )
-        m.get(f"{GA}/planificacion/periodos", [{"status_code": 401}, {"json": [PERIODO]}])
+        m.get(
+            f"{GA}/planificacion/periodos",
+            [{"status_code": 401, "json": {"code": "UNAUTHORIZED"}}, {"json": [PERIODO]}],
+        )
         provider = TokenProvider(CORE, "cid", "secret")
         a = ga(ServiceTokenAuth(provider))
         assert a.list_periods()[0].id == 8
         auths = [r.headers["Authorization"] for r in m.request_history if r.url.startswith(GA)]
         assert auths == ["Bearer t1", "Bearer t2"]
+
+
+def test_invalid_gateway_signature_keeps_token():
+    """Plan D5: 401 INVALID_GATEWAY_SIGNATURE es configuración CORE↔G9: ni se renueva el token ni se reintenta."""
+    with requests_mock.Mocker() as m:
+        tok = m.post(f"{CORE}/internal/v1/service-auth/token", json={"accessToken": "t1", "expiresIn": 900})
+        per = m.get(
+            f"{GA}/planificacion/periodos", status_code=401, json={"code": "INVALID_GATEWAY_SIGNATURE"}
+        )
+        a = ga(ServiceTokenAuth(TokenProvider(CORE, "cid", "secret")))
+        with pytest.raises(UpstreamError) as e:
+            a.list_periods()
+        assert e.value.status == 502 and e.value.code == "UPSTREAM_GATEWAY_SIGNATURE_INVALID"
+        assert e.value.upstream_status == 401 and e.value.upstream_code == "INVALID_GATEWAY_SIGNATURE"
+        assert tok.call_count == 1 and per.call_count == 1
+
+
+def test_put_401_invalidates_but_not_retried():
+    """Plan D6: un 401 en PUT invalida el token pero no repite el PUT."""
+    with requests_mock.Mocker() as m:
+        tok = m.post(
+            f"{CORE}/internal/v1/service-auth/token",
+            [
+                {"json": {"accessToken": "t1", "expiresIn": 900}},
+                {"json": {"accessToken": "t2", "expiresIn": 900}},
+            ],
+        )
+        put = m.put(f"{GA}/x", status_code=401, text="no json")
+        http = HttpClient(
+            "academic", GA, ServiceTokenAuth(TokenProvider(CORE, "cid", "secret")), max_retries=0
+        )
+        assert http.request("PUT", "/x", json={}).status_code == 401
+        assert put.call_count == 1
+        http.auth.headers()  # el próximo pedido usa un token nuevo
+        assert tok.call_count == 2
 
 
 # ---------------------------------------------------------------- token provider
@@ -370,11 +408,37 @@ def test_post_is_never_auto_retried():
     http = HttpClient("core", CORE, max_retries=3)
     adapter = http.session.get_adapter(CORE)
     assert "POST" not in adapter.max_retries.allowed_methods and "GET" in adapter.max_retries.allowed_methods
+    assert "PUT" not in adapter.max_retries.allowed_methods  # plan D7: PUT tampoco se reintenta
     assert http.timeout == (3, 8)
 
 
+def test_correlation_id_sent_outside_request_context():
+    """Plan D12: X-Correlation-Id siempre, aunque no haya request (hilos, CLI)."""
+    import uuid
+
+    with requests_mock.Mocker() as m:
+        m.get(f"{GA}/planificacion/periodos", json=[PERIODO])
+        ga().list_periods()
+        assert uuid.UUID(m.request_history[-1].headers["X-Correlation-Id"])
+
+
+def test_rejected_carries_upstream_code():
+    http = HttpClient("academic", GA, max_retries=0)
+    with requests_mock.Mocker() as m:
+        m.put(
+            f"{GA}/x",
+            status_code=400,
+            json={"code": "BUSINESS_RULE_VIOLATION", "detail": "no"},
+            headers={"Content-Type": "application/problem+json"},
+        )
+        err = http.rejected(http.request("PUT", "/x", json={}))
+        assert err.upstream_status == 400 and err.upstream_code == "BUSINESS_RULE_VIOLATION"
+        m.put(f"{GA}/x", status_code=400, text="<html>no json</html>")
+        assert http.rejected(http.request("PUT", "/x", json={})).upstream_code is None
+
+
 # ---------------------------------------------------------------- student directory
-def test_directory_live():
+def test_directory_live(caplog):
     """Backoffice GET /internal/v1/users/{userId} (ruta de servicio de M8; /api/v1 da 403 a tokens de servicio)."""
     base = "https://dir.test"
     juan = "ba310c57-a684-4dbf-a4a4-905fcfbefa08"

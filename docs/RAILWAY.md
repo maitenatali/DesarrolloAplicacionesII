@@ -115,11 +115,11 @@ LOG_LEVEL=INFO
 # Todos los vecinos por HTTP (adaptadores "live")
 INTEGRATIONS_MODE=live
 
-# Gestión Académica real (M9). Por el gateway de CORE con el JWT del docente: M9 no acepta tokens de servicio en
-# /api/v1/** y, con la firma del gateway prendida, exige X-Core-Signature (solo la pone CORE).
-# La base TIENE que terminar en /api/v1 (directo) o en /api/v1/academic (gateway).
+# Gestión Académica real (G9). SIEMPRE por el gateway de CORE con el token de servicio de CORE (I-14):
+# G9 exige X-Core-Signature (solo la pone CORE) y no acepta el JWT del docente. Nunca la URL directa de G9.
+# "Mis cursos" usa GET /planificacion/docentes/{docenteId}/cursos (si da 404, plan B: listado + filtro).
 ACADEMIC_BASE_URL=https://core-api-production-e458.up.railway.app/api/v1/academic
-ACADEMIC_AUTH_VERIFIER=user_token
+ACADEMIC_AUTH_VERIFIER=service_token
 
 # Backoffice real (ficha de personas): backend directo, ruta de servicio /internal/v1, con token de servicio de CORE.
 # Usar el Backoffice que valida los tokens del CORE real (pedir la URL a Backoffice: e464 valida el CORE simulado).
@@ -156,7 +156,7 @@ DOCS_API_BASE=/api/v1/teacher
 | `GRADE_DIRECT_NOTIFICATION` | `false` (default): el aviso de nota lo arma CORE con el evento. `true` además lo manda por `POST /internal/v1/notifications` (necesita `notifications:write` y duplica el aviso) |
 | `STUDENT_DIRECTORY_PATH_PREFIX` | `/internal/v1` (default). Por `/api/v1`, directo o por el gateway, Backoffice responde 403 a un token de servicio |
 | `INTEGRATIONS_MODE=live` | GA, Backoffice, eventos y notificaciones por HTTP |
-| `ACADEMIC_AUTH_VERIFIER=user_token` | GA se llama con el JWT del docente logueado; los cursos que no dicta (403) se saltean. Sin request (worker), usa el token de servicio |
+| `ACADEMIC_AUTH_VERIFIER=service_token` | GA se llama por el gateway de CORE con el token de servicio (`CORE_SERVICE_CLIENT_*`). Es el default; llamar a GA con el JWT del docente ya no se admite (el servicio no arranca). Un 403 de GA sale como `502 ACADEMIC_ACCESS_DENIED`; un 401 `INVALID_GATEWAY_SIGNATURE`, como `502 UPSTREAM_GATEWAY_SIGNATURE_INVALID` |
 | `*_AUTH_VERIFIER` | `service_token` = llamar con el token de servicio de CORE. `static_bearer` (con `*_STATIC_TOKEN`) si el otro equipo da un token fijo. `none` = sin autenticación |
 | `STORE_MODE=live` | "Mis compras" sale de la Tienda. Solo se muestran órdenes `COMPLETED`. Siempre `paymentMethod=INSTITUTIONAL_BALANCE` |
 | `WEB_CONCURRENCY` | Procesos de gunicorn (default 3) |
@@ -311,5 +311,5 @@ Prueba funcional en el navegador, en `https://$WEB`, con un **docente real** (cu
 | CORE: Socket.IO | Namespace `/notifications`, evento `notification.created`, token en el handshake (`auth.token`). Sin probar con token real |
 | Backoffice | `GET /users/{id}` devuelve los campos que usamos. Requiere token de servicio con permiso de lectura |
 | Tienda | `GET /orders/me` con el JWT del usuario. Solo órdenes `COMPLETED` |
-| Gestión Académica | M9 publica su contrato en `<M9>/v3/api-docs`. `academic_live` ya usa sus formas (horario plano, correlatividades agrupadas, nota obligatoria en APROBADO/DESAPROBADO). Se llama por el gateway de CORE con el JWT del docente (`ACADEMIC_AUTH_VERIFIER=user_token`) |
+| Gestión Académica | M9 publica su contrato en `<M9>/v3/api-docs`. `academic_live` ya usa sus formas (horario plano, correlatividades agrupadas, nota obligatoria en APROBADO/DESAPROBADO). Se llama por el gateway de CORE con el token de servicio (`ACADEMIC_AUTH_VERIFIER=service_token`) |
 | Eventos / Comedor | Llegan por eventos de CORE (sin REST propio). Hasta que ese contrato esté definido, el calendario muestra esos datos desde `campus_mock` dentro del servicio (`TODO(Eventos/Comedor)`) |

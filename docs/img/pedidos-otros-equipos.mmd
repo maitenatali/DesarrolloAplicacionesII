@@ -14,7 +14,7 @@ graph LR
     G10 -->|"academic.teacher-events.v1"| G9
     G1 -->|"GET teacher/students/ID/results con token del alumno"| G10
     G10 -->|"gateway a TEACHER_SERVICE_URL"| G2
-    G2 -->|"api/v1/academic por gateway, JWT del docente"| G10
+    G2 -->|"api/v1/academic por gateway, token de servicio de CORE"| G10
     G10 -->|"X-Core-Signature"| G9
     G2 -->|"internal/v1/users/ID, token de servicio"| G8b
     G2 -->|"reservations/me, JWT del docente"| G4

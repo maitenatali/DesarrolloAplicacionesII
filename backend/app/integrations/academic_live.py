@@ -74,12 +74,21 @@ def _period(d: dict) -> Period:
     )
 
 
+def _row_course_id(r: dict) -> Any:
+    """Forma de G9 (CursoDelDocenteRespuestaDto, Trello I-14 03/12): {docenteId, rol, curso: {id, ...}}.
+    Se siguen aceptando `id` / `cursoId` en el primer nivel por tolerancia."""
+    curso = r.get("curso")
+    if isinstance(curso, dict) and curso.get("id") is not None:
+        return curso["id"]
+    return _pick(r, "id", "cursoId")
+
+
 def _course_ids(body: Any) -> list[int]:
-    """Respuesta de `/docentes/{D}/cursos`: lista o `{items}`, id en `id` o `cursoId` (forma sin confirmar)."""
+    """Respuesta de `/docentes/{D}/cursos`: lista (G9) o `{items}`; id en `curso.id` (G9), `id` o `cursoId`."""
     rows = body.get("items") if isinstance(body, dict) else body
     if isinstance(rows, list):
         try:
-            return [int(_pick(r, "id", "cursoId")) for r in rows]
+            return [int(_row_course_id(r)) for r in rows]
         except (TypeError, ValueError, AttributeError):
             pass
     raise UpstreamError(

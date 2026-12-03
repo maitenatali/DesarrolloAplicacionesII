@@ -83,9 +83,11 @@ def test_ga_teacher_courses_route(client):
     h = bearer(service_token(client))
     url = f"{GA}/planificacion/docentes/{MARIA}/cursos"
     mine = client.get(url, headers=h).get_json()
-    assert 42 in [c["id"] for c in mine]
-    assert [c["id"] for c in client.get(f"{url}?periodoId=8", headers=h).get_json()] == [
-        c["id"] for c in mine if c["periodoId"] == 8
+    # forma de G9: {docenteId, rol, curso: {id, ...}}
+    assert all(row["docenteId"] == MARIA and row["rol"] and "id" not in row for row in mine)
+    assert 42 in [row["curso"]["id"] for row in mine]
+    assert [row["curso"]["id"] for row in client.get(f"{url}?periodoId=8", headers=h).get_json()] == [
+        row["curso"]["id"] for row in mine if row["curso"]["periodoId"] == 8
     ]
     assert client.get(f"{url}?periodoId=9999", headers=h).get_json() == []
     nobody = client.get(f"{GA}/planificacion/docentes/{JUAN}/cursos", headers=h)

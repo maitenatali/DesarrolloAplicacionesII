@@ -202,14 +202,17 @@ def courses():
 @ga.get("/planificacion/docentes/<string:docente_id>/cursos")
 @ga_auth
 def teacher_courses(docente_id: str):
+    """Forma de G9 (CursoDelDocenteRespuestaDto): lista de {docenteId, rol, curso}; el id va en curso.id."""
     period = request.args.get("periodoId", type=int)
-    out = [
-        c
-        for c in state().courses.values()
-        if (period is None or c.course.period_id == period)
-        and any(t.teacher_id == docente_id for t in c.teachers)
-    ]
-    return jsonify([course_summary_json(c) for c in out])
+    out = []
+    for c in state().courses.values():
+        if period is not None and c.course.period_id != period:
+            continue
+        for t in c.teachers:
+            if t.teacher_id == docente_id:
+                out.append({"docenteId": t.teacher_id, "rol": t.role, "curso": course_summary_json(c)})
+                break
+    return jsonify(out)
 
 
 @ga.get("/planificacion/cursos/<int:course_id>")

@@ -1,5 +1,7 @@
 """Outbound contract tests: live adapters against recorded-style GA / CORE payloads (requests-mock)."""
 
+import logging
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 
@@ -7,7 +9,13 @@ import pytest
 import requests
 import requests_mock
 
-from app.errors import CourseNotFound, PublishError, StudentDirectoryUnavailable, UpstreamError
+from app.errors import (
+    AcademicAccessDenied,
+    CourseNotFound,
+    PublishError,
+    StudentDirectoryUnavailable,
+    UpstreamError,
+)
 from app.integrations.academic_live import AcademicLive
 from app.integrations.core_events_live import CoreEventsLive
 from app.integrations.http import HttpClient
@@ -177,6 +185,7 @@ def test_list_courses_for_teacher_fanout_filters_by_docente():
         "docentes": [{"id": 4, "docenteId": "7c2f1a90-3d55-4e21-9b8c-0a1f4d6e2b34"}],
     }
     with requests_mock.Mocker() as m:
+        m.get(f"{GA}/planificacion/docentes/5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034/cursos", status_code=404)
         m.get(
             f"{GA}/planificacion/cursos",
             json=[
@@ -188,18 +197,134 @@ def test_list_courses_for_teacher_fanout_filters_by_docente():
         m.get(f"{GA}/planificacion/cursos/43", json=other)
         mine = ga().list_courses_for_teacher({"5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"}, period_id=8)
         assert [d.course.id for d in mine] == [42]
-        assert m.request_history[0].qs == {"periodoid": ["8"]}
+        assert m.request_history[1].qs == {"periodoid": ["8"]}
 
 
-def test_list_courses_for_teacher_native_filter():
+DOCENTE = "5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"
+
+
+@contextmanager
+def _captured(caplog, name="app.integrations.academic_live"):
+    """La app reemplaza los handlers del root y el fileConfig de alembic deshabilita loggers existentes:
+    se cuelga el handler de caplog directo del logger del adaptador."""
+    logger = logging.getLogger(name)
+    disabled, logger.disabled = logger.disabled, False
+    logger.addHandler(caplog.handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(caplog.handler)
+        logger.disabled = disabled
+
+
+def test_teacher_courses_single_call_with_service_token():
+    """AC-1/AC-2: "mis cursos" = 1 GET a /docentes/{D}/cursos + detalle de cada curso; nunca el listado global."""
     with requests_mock.Mocker() as m:
-        m.get(f"{GA}/planificacion/cursos", json=[{"id": 42}])
-        m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
-        got = ga(supports_teacher_filter=True).list_courses_for_teacher(
-            {"5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"}
+        m.post(f"{CORE}/internal/v1/service-auth/token", json={"accessToken": "svc", "expiresIn": 900})
+        mine_route = m.get(
+            f"{GA}/planificacion/docentes/{DOCENTE}/cursos", json=[{"id": 42, "codigo": "DDA2-A"}]
         )
+        listing = m.get(f"{GA}/planificacion/cursos", json=[])
+        m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
+        a = ga(ServiceTokenAuth(TokenProvider(CORE, "teacher-service", "secret")))
+        got = a.list_courses_for_teacher({DOCENTE}, period_id=8)
         assert [d.course.id for d in got] == [42]
-        assert m.request_history[0].qs == {"docenteid": ["5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"]}
+        assert mine_route.call_count == 1 and listing.call_count == 0
+        assert mine_route.last_request.qs == {"periodoid": ["8"]}
+        for r in [r for r in m.request_history if r.url.startswith(GA)]:
+            assert r.headers["Authorization"] == "Bearer svc"
+            assert r.headers["X-Service-Name"] == "teacher" and r.headers["X-Correlation-Id"]
+
+
+def test_teacher_courses_tolerant_parser_and_local_filter(caplog):
+    """D4/D14: acepta {items} y cursoId; sin período no manda periodoId; filtra por docenteId == sub."""
+    other = {**CURSO_42, "curso": {**CURSO_42["curso"], "id": 43}, "docentes": []}
+    with requests_mock.Mocker() as m:
+        route = m.get(
+            f"{GA}/planificacion/docentes/{DOCENTE}/cursos", json={"items": [{"cursoId": 42}, {"id": 43}]}
+        )
+        m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
+        m.get(f"{GA}/planificacion/cursos/43", json=other)
+        with _captured(caplog):
+            got = ga().list_courses_for_teacher({DOCENTE})
+        assert [d.course.id for d in got] == [42]
+        assert route.last_request.qs == {}
+        assert any(r.message == "ga_teacher_course_mismatch" for r in caplog.records)
+        m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", json={"raro": True})
+        with pytest.raises(UpstreamError) as e:
+            ga().list_courses_for_teacher({DOCENTE})
+        assert e.value.status == 502
+        m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", text="<html>")  # 200 que no es JSON
+        with pytest.raises(UpstreamError) as e:
+            ga().list_courses_for_teacher({DOCENTE})
+        assert e.value.status == 502 and e.value.code == "UPSTREAM_REJECTED"
+
+
+def test_teacher_courses_route_404_falls_back(caplog):
+    """AC-2b: si G9 todavía no publicó /docentes/{D}/cursos, warning + fan-out de antes."""
+    with requests_mock.Mocker() as m:
+        m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", status_code=404)
+        listing = m.get(f"{GA}/planificacion/cursos", json=[{"id": 42}])
+        m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
+        with _captured(caplog):
+            got = ga().list_courses_for_teacher({DOCENTE}, period_id=8)
+        assert [d.course.id for d in got] == [42] and listing.call_count == 1
+        assert any(r.message == "ga_teacher_courses_route_missing" for r in caplog.records)
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_teacher_courses_skips_403_and_404_details(status):
+    """AC-3: un curso cuyo detalle da 403 o 404 se saltea; no corta el listado."""
+    with requests_mock.Mocker() as m:
+        m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", json=[{"id": 42}, {"id": 43}])
+        m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
+        m.get(f"{GA}/planificacion/cursos/43", status_code=status)
+        assert [d.course.id for d in ga().list_courses_for_teacher({DOCENTE})] == [42]
+
+
+def test_teacher_courses_all_details_403_is_access_denied():
+    """T5: si GA da 403 en el detalle de TODOS los cursos listados es nuestro token, no un curso suelto."""
+    with requests_mock.Mocker() as m:
+        m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", json=[{"id": 42}, {"id": 43}])
+        m.get(f"{GA}/planificacion/cursos/42", status_code=403)
+        m.get(f"{GA}/planificacion/cursos/43", status_code=403)
+        with pytest.raises(AcademicAccessDenied):
+            ga().list_courses_for_teacher({DOCENTE})
+        # plan B (fan-out) aplica la misma regla
+        m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", status_code=404)
+        m.get(f"{GA}/planificacion/cursos", json=[{"id": 42}, {"id": 43}])
+        with pytest.raises(AcademicAccessDenied):
+            ga().list_courses_for_teacher({DOCENTE}, period_id=8)
+        # 404 en todos los detalles no es un problema de acceso: lista vacía
+        m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", json=[{"id": 42}, {"id": 43}])
+        m.get(f"{GA}/planificacion/cursos/42", status_code=404)
+        m.get(f"{GA}/planificacion/cursos/43", status_code=404)
+        assert ga().list_courses_for_teacher({DOCENTE}) == []
+
+
+def test_teacher_courses_cached_per_docente_period(caplog):
+    """D3: docente→cursos se cachea por (docenteId, periodId); cuida el cupo del gateway."""
+    with requests_mock.Mocker() as m:
+        route = m.get(f"{GA}/planificacion/docentes/{DOCENTE}/cursos", json=[{"id": 42}])
+        detail = m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
+        a = ga()
+        a.list_courses_for_teacher({DOCENTE}, period_id=8)
+        assert detail.call_count == 1
+        a.list_courses_for_teacher({DOCENTE}, period_id=8)
+        assert route.call_count == 1 and detail.call_count == 1  # hit: detalle desde self._cache
+        a.list_courses_for_teacher({DOCENTE}, period_id=9)
+        assert route.call_count == 2
+        # el PUT de un resultado invalida el detalle: el próximo listado lo vuelve a pedir
+        m.put(f"{GA}/planificacion/cursos/42/inscripciones/a", json={})
+        a.update_enrollment_result(
+            42, "a", status="APROBADO", final_grade=Decimal("8"), result_date=date(2026, 12, 3)
+        )
+        detail = m.get(f"{GA}/planificacion/cursos/42", json={**CURSO_42, "docentes": []})
+        with _captured(caplog):
+            got = a.list_courses_for_teacher({DOCENTE}, period_id=8)
+        # hit del cache docente→cursos, pero el detalle fresco ya no lista al docente: se descarta (D4)
+        assert route.call_count == 2 and detail.call_count == 1 and got == []
+        assert any(r.message == "ga_teacher_course_mismatch" for r in caplog.records)
 
 
 def test_update_enrollment_result_put_body_and_url_encoding():
@@ -236,6 +361,36 @@ def test_update_enrollment_result_errors():
             ga().update_enrollment_result(
                 42, "b", status="APROBADO", final_grade=Decimal(8), result_date=date.today()
             )
+
+
+def test_ga_403_is_academic_access_denied():
+    """Plan D8: 403 de G9 a nuestro token de servicio → 502 ACADEMIC_ACCESS_DENIED (lecturas y PUT)."""
+    with requests_mock.Mocker() as m:
+        m.get(f"{GA}/planificacion/periodos", status_code=403, json={"code": "FORBIDDEN"})
+        m.put(f"{GA}/planificacion/cursos/42/inscripciones/a", status_code=403)
+        with pytest.raises(AcademicAccessDenied) as e:
+            ga().list_periods()
+        assert e.value.status == 502 and e.value.code == "ACADEMIC_ACCESS_DENIED"
+        assert e.value.upstream_status == 403 and e.value.upstream_code == "FORBIDDEN"
+        with pytest.raises(AcademicAccessDenied):
+            ga().update_enrollment_result(
+                42, "a", status="APROBADO", final_grade=Decimal(8), result_date=date(2026, 12, 3)
+            )
+
+
+def test_put_400_business_rule_single_call():
+    with requests_mock.Mocker() as m:
+        put = m.put(
+            f"{GA}/planificacion/cursos/42/inscripciones/a",
+            status_code=400,
+            json={"code": "BUSINESS_RULE_VIOLATION", "detail": "no"},
+        )
+        with pytest.raises(UpstreamError) as e:
+            ga().update_enrollment_result(
+                42, "a", status="APROBADO", final_grade=Decimal(8), result_date=date(2026, 12, 3)
+            )
+        assert e.value.upstream_status == 400 and e.value.upstream_code == "BUSINESS_RULE_VIOLATION"
+        assert put.call_count == 1
 
 
 def test_401_invalidates_service_token_and_retries_once():

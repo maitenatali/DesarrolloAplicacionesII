@@ -63,7 +63,6 @@ def build_integrations(cfg: Settings) -> Integrations:
                 timeout=timeout,
                 max_retries=cfg.http_max_retries,
             ),
-            supports_teacher_filter=cfg.academic_supports_teacher_filter,
             cache_ttl=cfg.academic_course_cache_ttl,
             fanout_concurrency=cfg.academic_fanout_concurrency,
         )

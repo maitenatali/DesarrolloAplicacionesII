@@ -90,7 +90,6 @@ class Settings:
     core_service_client_id: str = ""
     core_service_client_secret: str = ""
     academic_base_url: str = ""
-    academic_supports_teacher_filter: bool = False
     student_directory_base_url: str = ""
     # Backoffice: <BASE>/internal/v1/users/{id}, la ruta que acepta el token de servicio (permiso backoffice:people:read).
     # Por /api/v1 (directo o por el gateway de CORE) Backoffice responde 403 a un token de servicio.
@@ -303,7 +302,6 @@ class Settings:
             core_service_client_id=s("CORE_SERVICE_CLIENT_ID"),
             core_service_client_secret=s("CORE_SERVICE_CLIENT_SECRET"),
             academic_base_url=s("ACADEMIC_BASE_URL").rstrip("/"),
-            academic_supports_teacher_filter=b("ACADEMIC_SUPPORTS_TEACHER_FILTER", False),
             student_directory_base_url=s("STUDENT_DIRECTORY_BASE_URL").rstrip("/"),
             student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/internal/v1"),
             store_mode=choice("STORE_MODE", "mock", ("mock", "live")),

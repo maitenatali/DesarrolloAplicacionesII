@@ -8,7 +8,7 @@ from flask import current_app
 from sqlalchemy import select
 
 from app.constants import EXAM_TYPE_CATALOG, MISSING_FILE_NUMBER, ExamStatus
-from app.errors import UpstreamError
+from app.errors import AcademicAccessDenied, UpstreamError
 from app.extensions import db
 from app.integrations.base import CourseDetail, Period, StudentProfile, roster_of
 from app.integrations.factory import get_integrations
@@ -157,6 +157,8 @@ def me(principal: Principal) -> MeDto:
     try:
         for d in get_integrations().academic.list_courses_for_teacher(set(keys)):
             matched.extend(t.teacher_id for t in d.teachers if t.teacher_id in keys)
+    except AcademicAccessDenied:
+        raise  # configuración del token de servicio: no se oculta (T5)
     except UpstreamError:
         pass
     profile: StudentProfile | None = None

@@ -2,7 +2,7 @@
 
 nota publicada → outbox (evento + notificación al alumno, misma transacción) → dispatcher → sobre de CORE
 (contrato de POST /internal/v1/events) y notificación (contrato de POST /internal/v1/notifications);
-acta FINAL → `teacher.course-result-published.v1` por alumno para Analítica.
+las actas (FINAL y CURSADA) no publican resultados de cursada: ese evento se retiró (Trello 02/12).
 
 El lado de CORE (login, billetera, notificaciones, Socket.IO) se prueba en `mock-core/tests`.
 """
@@ -106,28 +106,16 @@ def _flow(app, core_key):
     # un solo camino para el aviso (I-01): sin POST /internal/v1/notifications
     assert integ.notifications.sent == []
 
-    # ── FINAL acta → one course-result event per decided student (Analítica contract) ──
+    # ── actas FINAL y CURSADA: no publican ningún resultado de cursada (evento retirado, AC-15/AC-16) ──
     acta = c.post(
         "/api/v1/actas", json={"courseId": 42, "type": "FINAL", "examId": final_id}, headers=teacher
     )
     assert acta.status_code == 201
+    cursada = c.post("/api/v1/actas", json={"courseId": 42, "type": "CURSADA"}, headers=teacher)
+    assert cursada.status_code == 201, cursada.get_json()
     with app.app_context():
         event_service.dispatch_due()
-    results = [
-        e for e in integ.core_events.published if e["eventType"] == "teacher.course-result-published.v1"
-    ]
-    by_student = {e["data"]["studentId"]: e["data"] for e in results}
-    assert set(by_student) == {JUAN, LUCAS}  # Ana is AUSENTE: no course result
-    assert by_student[JUAN] | {"siteId": None} == {
-        "studentId": JUAN,
-        "courseId": 42,
-        "subjectId": 15,
-        "periodId": 8,
-        "siteId": None,
-        "teacherId": "5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034",
-        "finalGrade": 8.0,
-        "status": "APROBADO",
-        "resultDate": "2026-10-19",
-        "actaNumber": acta.get_json()["number"],
-    }
+        queued = [e.event_type for e in db.session.scalars(select(OutboxEvent))]
+    assert not [t for t in queued if "course-result" in t]
+    assert not [e for e in integ.core_events.published if "course-result" in e["eventType"]]
     assert any(e["eventType"] == "teacher.acta-generated.v1" for e in integ.core_events.published)

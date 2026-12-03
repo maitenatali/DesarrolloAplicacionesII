@@ -308,26 +308,6 @@ def _course_30(rng: random.Random) -> None:
             fx.MARIA,
             generated,
         )
-        for sid, _n, _l, g, r in rows if tipo == "FINAL" else []:
-            if r in ("APROBADO", "DESAPROBADO"):
-                _sent(
-                    EVENT_TYPES.course_result_published,
-                    f"course/30/student/{sid}",
-                    {
-                        "studentId": sid,
-                        "courseId": 30,
-                        "subjectId": a.asignatura_id,
-                        "periodId": a.periodo_id,
-                        "siteId": None,
-                        "teacherId": fx.MARIA,
-                        "finalGrade": float(g) if g is not None else None,
-                        "status": r,
-                        "resultDate": day.isoformat(),
-                        "actaNumber": a.numero,
-                    },
-                    fx.MARIA,
-                    generated,
-                )
         return a
 
     cursada = [

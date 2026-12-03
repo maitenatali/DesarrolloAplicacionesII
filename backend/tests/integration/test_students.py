@@ -105,3 +105,35 @@ def test_not_enrolled_and_unknown_course(client, seeded):
     assert client.get(grades(OUTSIDER), headers=as_student(OUTSIDER)).status_code == 404
     r = client.get(grades(JUAN, course_id=99999), headers=as_service())
     assert r.status_code == 404 and r.get_json()["code"] == "COURSE_NOT_FOUND"
+
+
+def test_service_principal_reads_attendance_and_grades(client, seeded, integ, monkeypatch):
+    """AC-9: un servicio (Portal Alumno vía CORE) lee asistencia y notas; GA va con nuestro token de servicio."""
+    real = integ.academic.get_course
+    asked: list[int] = []
+
+    def spy(course_id, *a, **k):
+        asked.append(course_id)
+        return real(course_id, *a, **k)
+
+    monkeypatch.setattr(integ.academic, "get_course", spy)
+    assert client.get(att(JUAN), headers=as_service()).status_code == 200
+    assert client.get(grades(JUAN), headers=as_service()).status_code == 200
+    assert asked and set(asked) == {42}  # se consultó a GA por el curso 42
+
+
+def test_ga_access_denied_is_502_problem(client, seeded, integ, monkeypatch):
+    """AC-10: un 403 de GA a nuestro token de servicio sale como 502 ACADEMIC_ACCESS_DENIED, no como 500."""
+    from app.errors import AcademicAccessDenied
+
+    def denied(*a, **k):
+        raise AcademicAccessDenied()
+
+    monkeypatch.setattr(integ.academic, "get_course", denied)
+    for url in (att(JUAN), grades(JUAN)):
+        r = client.get(url, headers=as_service())
+        assert r.status_code == 502 and r.mimetype == "application/problem+json"
+        body = r.get_json()
+        assert body["code"] == "ACADEMIC_ACCESS_DENIED" and "Gestión Académica" in body["detail"]
+        assert body["instance"] == url
+        assert isinstance(body["correlationId"], str) and body["correlationId"]

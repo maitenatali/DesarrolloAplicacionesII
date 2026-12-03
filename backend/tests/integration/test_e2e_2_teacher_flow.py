@@ -51,7 +51,7 @@ def _flow(app, core_key):
     assert ok(c.get("/api/v1/health"))["status"] == "ok"
     assert ok(c.get("/api/v1/health/live"))["status"] == "ok"
     ready = ok(c.get("/api/v1/health/ready"))
-    assert ready["migrationHead"] == "0004" and ready["integrations"]["core"] == "external"
+    assert ready["migrationHead"] == "0005" and ready["integrations"]["core"] == "external"
     assert ok(c.get("/api/v1/me", headers=h))["teacherIds"] == [TEACHER_ID]
     assert ok(c.get("/api/v1/periods", headers=h))[1]["label"] == "2° Cuatrimestre 2026"
     assert ok(c.get("/api/v1/exam-turns", headers=h))[0]["name"] == "Turno final diciembre"

@@ -17,7 +17,7 @@ def test_ready(client):
     r = client.get("/api/v1/health/ready")
     assert r.status_code == 200
     body = r.get_json()
-    assert body["migrationHead"] == "0004"
+    assert body["migrationHead"] == "0005"
     assert body["integrations"] == {
         "academic": "mock",
         "coreEvents": "mock",

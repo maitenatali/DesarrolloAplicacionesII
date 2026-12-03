@@ -30,8 +30,13 @@ class AnnulRequest(ApiModel):
 
 
 class ActaSync(ApiModel):
-    ok: int
-    error: int
+    ok: int = Field(description="Filas enviadas OK a Gestión Académica en ESTE intento de sync.")
+    error: int = Field(
+        description=(
+            "Filas fallidas en este intento + filas que G9 rechazó por BUSINESS_RULE_VIOLATION "
+            "en cualquier intento (quedan marcadas y no se reenvían)."
+        )
+    )
     last_attempt_at: Instant | None = None
 
 

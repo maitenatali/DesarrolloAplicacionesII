@@ -289,6 +289,72 @@ def test_sync_failure_keeps_acta_and_retry(client, seeded, integ, db_session):
     assert client.get(f"/api/v1/actas/{a['id']}", headers=H).get_json()["sync"]["error"] == 0
 
 
+def test_ga_business_rule_rejection_is_marked_and_not_resent(client, seeded, integ, db_session, monkeypatch):
+    """AC-7 (plan D13): un 400 BUSINESS_RULE_VIOLATION de G9 queda en la fila y el resync no repite ese PUT."""
+    from app.errors import UpstreamError
+    from app.models import ActaDetalle
+
+    lucas = "c3a1e0d2-5b6f-4c7a-8d9e-0f1a2b3c4d57"
+    real = integ.academic.update_enrollment_result
+    sent: list[str] = []
+
+    def update(course_id, student_id, **kw):
+        sent.append(student_id)
+        if student_id == lucas:
+            raise UpstreamError("academic", upstream_status=400, upstream_code="BUSINESS_RULE_VIOLATION")
+        return real(course_id, student_id, **kw)
+
+    monkeypatch.setattr(integ.academic, "update_enrollment_result", update)
+    eid = grade_final(client)
+    a = gen_final(client, eid).get_json()
+    assert (a["sync"]["ok"], a["sync"]["error"]) == (1, 1)
+    row = db_session.scalars(select(ActaDetalle).where(ActaDetalle.alumno_id == lucas)).one()
+    assert row.sync_rechazo == "BUSINESS_RULE_VIOLATION"
+
+    sent.clear()
+    r = client.post(f"/api/v1/actas/{a['id']}/sync", headers=H)
+    assert r.status_code == 200 and lucas not in sent and sent  # Juan se reenvía, Lucas no
+    assert (r.get_json()["sync"]["ok"], r.get_json()["sync"]["error"]) == (1, 1)  # sigue contando como error
+    assert client.get(f"/api/v1/actas/{a['id']}", headers=H).get_json()["sync"]["error"] == 1
+
+
+def test_ga_rejections_accumulate_across_attempts(client, seeded, integ, db_session, monkeypatch):
+    """Plan D13: sync.ok cuenta solo el intento actual; sync.error suma los fallos del intento y los
+    rechazos BUSINESS_RULE_VIOLATION de cualquier intento, que nunca se reenvían."""
+    from app.errors import UpstreamError
+    from app.models import ActaDetalle
+
+    juan, lucas = "ba310c57-a684-4dbf-a4a4-905fcfbefa08", "c3a1e0d2-5b6f-4c7a-8d9e-0f1a2b3c4d57"
+    rejected = {lucas}
+    sent: list[str] = []
+
+    def update(course_id, student_id, **kw):
+        sent.append(student_id)
+        if student_id in rejected:
+            raise UpstreamError("academic", upstream_status=400, upstream_code="BUSINESS_RULE_VIOLATION")
+        raise UpstreamError("academic", status=504)
+
+    monkeypatch.setattr(integ.academic, "update_enrollment_result", update)
+    eid = grade_final(client)
+    a = gen_final(client, eid).get_json()
+    assert sorted(sent) == sorted([juan, lucas])
+    assert (a["sync"]["ok"], a["sync"]["error"]) == (0, 2)  # Lucas rechazado, Juan timeout
+
+    rejected.add(juan)  # en el resync G9 también rechaza a Juan
+    sent.clear()
+    r = client.post(f"/api/v1/actas/{a['id']}/sync", headers=H)
+    assert r.status_code == 200 and sent == [juan]  # Lucas ya estaba rechazado: no se reenvía
+    assert (r.get_json()["sync"]["ok"], r.get_json()["sync"]["error"]) == (0, 2)
+    for sid in (juan, lucas):
+        row = db_session.scalars(select(ActaDetalle).where(ActaDetalle.alumno_id == sid)).one()
+        assert row.sync_rechazo == "BUSINESS_RULE_VIOLATION"
+
+    sent.clear()
+    r = client.post(f"/api/v1/actas/{a['id']}/sync", headers=H)
+    assert r.status_code == 200 and sent == []  # ninguno se reenvía
+    assert (r.get_json()["sync"]["ok"], r.get_json()["sync"]["error"]) == (0, 2)
+
+
 def test_ga_down_during_sync_still_creates_acta(client, seeded, integ, monkeypatch):
     eid = grade_final(client)
     from app.errors import UpstreamError

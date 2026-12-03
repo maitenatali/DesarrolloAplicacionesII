@@ -65,17 +65,35 @@ class UpstreamError(AppError):
         status: int = 502,
         code: str | None = None,
         upstream_status: int | None = None,
+        upstream_code: str | None = None,
         **extra: Any,
     ):
         super().__init__(detail or f"El módulo {module} no respondió correctamente.", code=code, **extra)
         self.module = module
         self.status = status
         self.upstream_status = upstream_status
+        # `code` del problem+json del vecino (p. ej. BUSINESS_RULE_VIOLATION): uso interno, no se expone.
+        self.upstream_code = upstream_code
         if status == 504:
             self.title = "Gateway Timeout"
             self.code = code or "UPSTREAM_TIMEOUT"
         elif status == 503:
             self.title = "Service Unavailable"
+
+
+class AcademicAccessDenied(UpstreamError):
+    """Gestión Académica respondió 403 a nuestro token de servicio (plan D8): es configuración, no del docente."""
+
+    code = "ACADEMIC_ACCESS_DENIED"
+
+    def __init__(self, *, upstream_code: str | None = None):
+        super().__init__(
+            "academic",
+            "Gestión Académica rechazó el acceso del Portal Docente. Avisá al equipo de soporte.",
+            code="ACADEMIC_ACCESS_DENIED",
+            upstream_status=403,
+            upstream_code=upstream_code,
+        )
 
 
 class CourseNotFound(NotFound):

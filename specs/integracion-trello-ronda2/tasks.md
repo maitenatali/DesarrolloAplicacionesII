@@ -10,7 +10,7 @@ plan: ./plan.md
 
 ## Bloque A · Base: errores y cliente HTTP (plan paso 1)
 
-- [ ] **T1** Errores nuevos: kwarg `upstream_code` en `UpstreamError` y clase `AcademicAccessDenied` (502, `ACADEMIC_ACCESS_DENIED`, `upstream_status=403`, `detail` en español). Test primero en `backend/tests/unit/test_upstream_errors.py` (archivo nuevo) — serves AC-4, AC-7, AC-10
+- [x] **T1** Errores nuevos: kwarg `upstream_code` en `UpstreamError` y clase `AcademicAccessDenied` (502, `ACADEMIC_ACCESS_DENIED`, `upstream_status=403`, `detail` en español). Test primero en `backend/tests/unit/test_upstream_errors.py` (archivo nuevo) — serves AC-4, AC-7, AC-10 → `backend/app/errors.py`, `backend/tests/unit/test_upstream_errors.py`
   - files: `backend/app/errors.py`, `backend/tests/unit/test_upstream_errors.py`
   - verify: `cd backend && pytest tests/unit/test_upstream_errors.py -q && make lint`
 

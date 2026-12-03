@@ -38,9 +38,6 @@ def _auth(kind: str, static_token: str, provider: TokenProvider | None) -> Outbo
         return StaticBearer(static_token)
     if kind == "service_token" and provider is not None:
         return ServiceTokenAuth(provider)
-    if kind == "user_token":
-        # token del docente (p. ej. GA por el gateway de CORE); fuera de un request, token de servicio
-        return ForwardUserToken(ServiceTokenAuth(provider) if provider is not None else None)
     return NoAuth()
 
 
@@ -66,7 +63,6 @@ def build_integrations(cfg: Settings) -> Integrations:
                 timeout=timeout,
                 max_retries=cfg.http_max_retries,
             ),
-            supports_teacher_filter=cfg.academic_supports_teacher_filter,
             cache_ttl=cfg.academic_course_cache_ttl,
             fanout_concurrency=cfg.academic_fanout_concurrency,
         )

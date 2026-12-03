@@ -7,11 +7,17 @@ def test_health(client):
     assert r.headers["X-Correlation-Id"]
 
 
+def test_health_live_is_public(client):
+    """Contrato CORE §6: GET /health/live, sin token."""
+    r = client.get("/api/v1/health/live")
+    assert r.status_code == 200 and r.get_json() == {"status": "ok"}
+
+
 def test_ready(client):
     r = client.get("/api/v1/health/ready")
     assert r.status_code == 200
     body = r.get_json()
-    assert body["migrationHead"] == "0004"
+    assert body["migrationHead"] == "0005"
     assert body["integrations"] == {
         "academic": "mock",
         "coreEvents": "mock",

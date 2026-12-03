@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
 
 from app.errors import StudentDirectoryUnavailable, UpstreamError
 
 from .base import StudentDirectoryClient, StudentProfile
 from .http import HttpClient
+
+log = logging.getLogger("app.integrations.student_directory_live")
 
 
 class StudentDirectoryLive(StudentDirectoryClient):
@@ -16,7 +20,9 @@ class StudentDirectoryLive(StudentDirectoryClient):
     (teacher-service tiene backoffice:people:read). En /api/v1/** Backoffice responde 403 a los tokens de servicio.
 
     Response: {userId, email, firstName, lastName, documentId, fileNumber, roles, status, siteId, careerId}.
-    Backoffice has no batch-by-ids endpoint, so ids are fetched in parallel; 404 = unknown id (absent).
+    Backoffice has no batch-by-ids endpoint, so ids are fetched in parallel. 404 = unknown id (absent);
+    400 too: Backoffice rejects ids it does not recognise (p. ej. un id del padrón de GA que no es UUID).
+    401/403/5xx/timeout = directorio caído (StudentDirectoryUnavailable).
     """
 
     def __init__(self, http: HttpClient, concurrency: int = 6, path_prefix: str = "/internal/v1"):
@@ -26,9 +32,12 @@ class StudentDirectoryLive(StudentDirectoryClient):
 
     def _one(self, sid: str) -> StudentProfile | None:
         resp = self.http.request(
-            "GET", f"{self.path_prefix}/users/{sid}", template=f"{self.path_prefix}/users/{{userId}}"
+            "GET",
+            f"{self.path_prefix}/users/{quote(sid, safe='')}",
+            template=f"{self.path_prefix}/users/{{userId}}",
         )
-        if resp.status_code == 404:
+        if resp.status_code in (400, 404):
+            log.warning("directory_user_not_found", extra={"upstreamStatus": resp.status_code})
             return None
         if resp.status_code >= 400:
             raise StudentDirectoryUnavailable()

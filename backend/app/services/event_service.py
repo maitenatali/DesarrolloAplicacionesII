@@ -11,6 +11,7 @@ from typing import Any
 from flask import Flask, current_app, g, has_request_context
 from sqlalchemy import CursorResult, func, select
 
+from app.constants import SERVICE_NAME
 from app.errors import PublishError
 from app.extensions import db
 from app.integrations.factory import get_integrations
@@ -27,7 +28,7 @@ def build_envelope(
         "specVersion": "1.0",
         "eventId": str(uuid.uuid4()),
         "eventType": event_type,
-        "source": "teacher",
+        "source": SERVICE_NAME,
         "occurredAt": now_utc().isoformat().replace("+00:00", "Z"),
         "subject": subject,
         "correlationId": correlation_id or str(uuid.uuid4()),  # CORE requires a UUID

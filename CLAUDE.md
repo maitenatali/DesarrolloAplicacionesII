@@ -14,7 +14,7 @@ Módulo 2 "Portal del Docente". Repo = `backend/` (Flask, este servicio `teacher
 - NUNCA volver a meter un simulador dentro del teacher-service. Lo único aún en proceso es `campus_mock`
   (Eventos/Comedor/Tienda: en el ecosistema real llegan por eventos de CORE, contrato todavía abierto; `TODO(Eventos/Comedor/Tienda)`).
 - Conexiones reales ya cableadas (swaggers y variables en `docs/RAILWAY.md`; el deploy en Railway NO usa `mock-core`, solo se usa en local): CORE, Backoffice (`STUDENT_DIRECTORY_*`), Tienda (`STORE_MODE=live`, token del usuario).
-  GA (M9) publica su contrato en `/v3/api-docs`; se consume por el gateway de CORE con el JWT del docente (`ACADEMIC_AUTH_VERIFIER=user_token`). mock-core imita esas formas, pero validar siempre contra el contrato real. Swagger propio en `/docs` (`backend/app/routes/docs.py`, también vía nginx).
+  GA (M9) publica su contrato en `/v3/api-docs`; se consume por el gateway de CORE con el token de servicio de CORE (`ACADEMIC_AUTH_VERIFIER=service_token`). mock-core imita esas formas, pero validar siempre contra el contrato real. Swagger propio en `/docs` (`backend/app/routes/docs.py`, también vía nginx).
 - Notificaciones en tiempo real por Socket.IO (namespace `/notifications`); prohibido volver a polling.
 - Las compras se abonan ÚNICAMENTE con saldo institucional (`paymentMethod=INSTITUTIONAL_BALANCE`); la tarjeta existe solo al cargar saldo.
 - Usuarios demo (`flask seed` en teacher-service + seed de `mock-core`): `maria.gomez@uade.edu.ar` (docente, curso 42), `carlos.diaz@uade.edu.ar` (docente, curso 43),

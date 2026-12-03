@@ -5,6 +5,7 @@ TODO(GA): exact DTO field names are taken from the design/contract hints; `_pick
 
 from __future__ import annotations
 
+import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -15,7 +16,7 @@ from urllib.parse import quote
 
 from cachetools import TTLCache
 
-from app.errors import CourseNotFound, UpstreamError
+from app.errors import AcademicAccessDenied, CourseNotFound, UpstreamError
 
 from .base import (
     AcademicClient,
@@ -29,7 +30,9 @@ from .base import (
     Subject,
     TeacherAssignment,
 )
-from .http import HttpClient
+from .http import HttpClient, _problem_code
+
+log = logging.getLogger("app.integrations.academic_live")
 
 
 def _pick(d: dict, *keys: str, default: Any = None) -> Any:
@@ -68,6 +71,21 @@ def _period(d: dict) -> Period:
         end=_req_date(d, "fechaFin", "fin"),
         enroll_from=_date(_pick(d, "inscripcionDesde", "fechaInscripcionDesde")),
         enroll_until=_date(_pick(d, "inscripcionHasta", "fechaInscripcionHasta")),
+    )
+
+
+def _course_ids(body: Any) -> list[int]:
+    """Respuesta de `/docentes/{D}/cursos`: lista o `{items}`, id en `id` o `cursoId` (forma sin confirmar)."""
+    rows = body.get("items") if isinstance(body, dict) else body
+    if isinstance(rows, list):
+        try:
+            return [int(_pick(r, "id", "cursoId")) for r in rows]
+        except (TypeError, ValueError, AttributeError):
+            pass
+    raise UpstreamError(
+        "academic",
+        "Gestión Académica devolvió los cursos del docente con un formato inesperado.",
+        code="UPSTREAM_REJECTED",
     )
 
 
@@ -134,14 +152,14 @@ class AcademicLive(AcademicClient):
         self,
         http: HttpClient,
         *,
-        supports_teacher_filter: bool = False,
         cache_ttl: int = 60,
         fanout_concurrency: int = 6,
     ):
         self.http = http
-        self.supports_teacher_filter = supports_teacher_filter
         self.fanout = max(1, fanout_concurrency)
         self._cache: TTLCache = TTLCache(maxsize=512, ttl=cache_ttl)
+        # docente→cursos por (docenteId, periodId): "Mis cursos", calendario, /me y exámenes lo comparten (D3)
+        self._teacher_cache: TTLCache = TTLCache(maxsize=256, ttl=cache_ttl)
         self._lock = threading.Lock()
 
     # -- helpers -------------------------------------------------------------
@@ -149,6 +167,8 @@ class AcademicLive(AcademicClient):
         resp = self.http.request("GET", path, params=params, template=template)
         if resp.status_code == 404:
             return None
+        if resp.status_code == 403:  # G9 rechaza nuestro token de servicio: configuración (plan D8)
+            raise AcademicAccessDenied(upstream_code=_problem_code(resp))
         if resp.status_code >= 400:
             raise self.http.rejected(resp)
         return resp.json()
@@ -245,30 +265,90 @@ class AcademicLive(AcademicClient):
     def list_courses_for_teacher(
         self, teacher_keys: set[str], period_id: int | None = None
     ) -> list[CourseDetail]:
-        if self.supports_teacher_filter:
-            # TODO(GA): native ?docenteId= filter. Try each candidate key until one returns results.
-            for key in sorted(teacher_keys):
-                params = {"docenteId": key, **({"periodoId": period_id} if period_id is not None else {})}
-                rows = self._get_json("/planificacion/cursos", params=params) or []
-                if rows:
-                    return [self.get_course(int(r["id"])) for r in rows]
-            return []
-        summaries = self.list_courses(period_id)
-        if not summaries:
+        """Una llamada a `/docentes/{D}/cursos` por key + el detalle de cada curso (plan D1).
+
+        Si G9 todavía no publicó esa ruta (404), plan B: listado de cursos del período y fan-out (D2).
+        """
+        found: dict[int, CourseDetail] = {}
+        for key in sorted(teacher_keys):
+            for d in self._teacher_courses(key, period_id):
+                found.setdefault(d.course.id, d)
+        return list(found.values())
+
+    def _teacher_courses(self, key: str, period_id: int | None) -> list[CourseDetail]:
+        # Se cachean ids, no detalles: el detalle sigue en self._cache, que el PUT de un resultado invalida.
+        with self._lock:
+            ids = self._teacher_cache.get((key, period_id))
+        if ids is not None:
+            # El detalle puede venir fresco (el PUT lo invalidó): se vuelve a filtrar por docente (D4).
+            return self._own(key, self._details(ids))
+        courses = self._fetch_teacher_courses(key, period_id)
+        with self._lock:
+            self._teacher_cache[(key, period_id)] = [d.course.id for d in courses]
+        return courses
+
+    def _fetch_teacher_courses(self, key: str, period_id: int | None) -> list[CourseDetail]:
+        params = {"periodoId": period_id} if period_id is not None else None
+        resp = self.http.request(
+            "GET",
+            f"/planificacion/docentes/{quote(key, safe='')}/cursos",
+            params=params,
+            template="/planificacion/docentes/{docenteId}/cursos",
+        )
+        if resp.status_code == 404:
+            # Plan B (D2): G9 sin la ruta desplegada. Un docente sin cursos es 200 [] y no llega acá.
+            log.warning("ga_teacher_courses_route_missing", extra={"periodId": period_id})
+            return self._fanout({key}, period_id)
+        if resp.status_code == 403:
+            raise AcademicAccessDenied(upstream_code=_problem_code(resp))
+        if resp.status_code >= 400:
+            raise self.http.rejected(resp)
+        try:
+            body = resp.json()
+        except ValueError:  # 200 que no es JSON (p. ej. HTML de un proxy): _course_ids lo rechaza
+            body = None
+        return self._own(key, self._details(_course_ids(body)))
+
+    @staticmethod
+    def _own(key: str, details: list[CourseDetail]) -> list[CourseDetail]:
+        """Filtro local igual que authorize_course (D4): nunca listar un curso que después da 403."""
+        mine = [d for d in details if any(t.teacher_id == key for t in d.teachers)]
+        if len(mine) != len(details):
+            log.warning(
+                "ga_teacher_course_mismatch",
+                extra={"courseIds": [d.course.id for d in details if d not in mine]},
+            )
+        return mine
+
+    def _fanout(self, teacher_keys: set[str], period_id: int | None) -> list[CourseDetail]:
+        details = self._details([s.id for s in self.list_courses(period_id)])
+        return [d for d in details if any(t.teacher_id in teacher_keys for t in d.teachers)]
+
+    def _details(self, course_ids: list[int]) -> list[CourseDetail]:
+        if not course_ids:
             return []
         with ThreadPoolExecutor(self.fanout) as pool:
-            # copy_context: cada hilo ve el request actual (para reenviar el token del docente, ACADEMIC_AUTH=user_token)
-            futures = [pool.submit(copy_context().run, self._visible_course, s.id) for s in summaries]
-            details = [f.result() for f in futures]
-        return [d for d in details if d and any(t.teacher_id in teacher_keys for t in d.teachers)]
+            # copy_context: cada hilo ve el request actual (X-Correlation-Id del request en los logs y en G9)
+            futures = [pool.submit(copy_context().run, self._visible_course, cid) for cid in course_ids]
+            results = [f.result() for f in futures]
+        denied = [r for r in results if isinstance(r, UpstreamError)]
+        if len(denied) == len(results):
+            # 403 en TODOS los detalles: no es un curso suelto, GA rechaza nuestro token (T5, plan D8)
+            raise AcademicAccessDenied(upstream_code=denied[0].upstream_code)
+        return [r for r in results if isinstance(r, CourseDetail)]
 
-    def _visible_course(self, course_id: int) -> CourseDetail | None:
-        """Con el token del docente, GA responde 403 en los cursos que no dicta: se saltean, no cortan el listado."""
+    def _visible_course(self, course_id: int) -> CourseDetail | UpstreamError | None:
+        """Un curso que GA no deja ver (403) o que ya no existe (404) se saltea: no corta el listado (AC-3).
+
+        El 403 se devuelve (no se lanza) para que `_details` distinga "todos denegados" de "algunos".
+        """
         try:
             return self.get_course(course_id)
+        except CourseNotFound:
+            return None
         except UpstreamError as e:
             if e.upstream_status == 403:
-                return None
+                return e
             raise
 
     def list_prerequisites(self, subject_id: int) -> list[Prerequisite]:
@@ -298,12 +378,15 @@ class AcademicLive(AcademicClient):
         resp = self.http.request(
             "PUT", path, json=body, template="/planificacion/cursos/{id}/inscripciones/{alumnoId}"
         )
+        if resp.status_code == 403:
+            raise AcademicAccessDenied(upstream_code=_problem_code(resp))
         if resp.status_code >= 400:
             raise UpstreamError(
                 "academic",
                 f"GA rechazó la actualización de {student_id}.",
                 code="UPSTREAM_REJECTED",
                 upstream_status=resp.status_code,
+                upstream_code=_problem_code(resp),  # p. ej. BUSINESS_RULE_VIOLATION (plan D13)
             )
         with self._lock:
             self._cache.pop(course_id, None)

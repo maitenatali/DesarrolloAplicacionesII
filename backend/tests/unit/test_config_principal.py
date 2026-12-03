@@ -27,6 +27,18 @@ def test_live_mode_boots_without_neighbor_urls_and_reports_what_is_missing():
     assert s.core_jwks_url == f"{s.core_base_url}/.well-known/jwks.json"
 
 
+def test_academic_auth_defaults_to_service_token():
+    assert Settings.from_env(environ={"DATABASE_URL": "x"}).academic_auth == "service_token"
+
+
+def test_academic_user_token_is_refused():
+    """AC-7b: G9 solo acepta el token de servicio de CORE por el gateway."""
+    with pytest.raises(ConfigError) as e:
+        Settings.from_env(environ={"DATABASE_URL": "x", "ACADEMIC_AUTH_VERIFIER": "user_token"})
+    assert "ACADEMIC_AUTH_VERIFIER=user_token ya no se admite" in str(e.value)
+    assert "service_token" in str(e.value)
+
+
 def test_per_integration_override():
     s = Settings.from_env(
         environ={

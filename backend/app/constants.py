@@ -84,11 +84,10 @@ EVENT_TYPES = SimpleNamespace(
     attendance_recorded="teacher.attendance.recorded.v1",  # data: studentId, classDate, present
     exam_result_published="teacher.exam-result.published.v1",  # data: studentId, subjectId, grade, result, publishedAt
     # TODO(CORE): fuera del catálogo; CORE los rechaza con 400. Se guardan en el outbox solo si se agregan a
-    # CORE_EVENT_CATALOG (cuando CORE los catalogue). course_result_published: productor/nombre a acordar con G7/G9.
+    # CORE_EVENT_CATALOG (cuando CORE los catalogue).
     exam_created="teacher.exam-created.v1",
     acta_generated="teacher.acta-generated.v1",
     acta_annulled="teacher.acta-annulled.v1",
-    course_result_published="teacher.course-result-published.v1",
 )
 CORE_EVENT_CATALOG = (EVENT_TYPES.attendance_recorded, EVENT_TYPES.exam_result_published)
 
@@ -103,4 +102,7 @@ EXAM_TYPE_CATALOG = [
 ]
 
 DEGRADED_HEADER = "X-Degraded"
+# Nombre del módulo ante CORE: `source` de los eventos y header X-Service-Name (= claim `service` del token de
+# servicio, `sub=service:teacher`). Contrato CORE §2 y §9.1.
+SERVICE_NAME = "teacher"
 MISSING_FILE_NUMBER = "S/D"

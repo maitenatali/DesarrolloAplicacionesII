@@ -96,6 +96,8 @@ class ActaDetalle(Base):
     alumno_legajo: Mapped[str] = mapped_column(String(20), nullable=False)
     nota: Mapped[Decimal | None] = mapped_column(Numeric(4, 2))
     resultado: Mapped[str] = mapped_column(String(15), nullable=False)
+    # code con el que G9 rechazó el resultado (p. ej. BUSINESS_RULE_VIOLATION); NULL = no rechazado (plan D13)
+    sync_rechazo: Mapped[str | None] = mapped_column(String(60))
     acta: Mapped[Acta] = relationship(back_populates="detalles")
 
 

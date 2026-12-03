@@ -7,7 +7,6 @@ Las rutas y sus respuestas están en [`openapi.json`](openapi.json). Por el gate
 |---|---|---|---|
 | `teacher.attendance-recorded.v1` | Al guardar la asistencia de una clase | `courseId, date, counts{present, absent, justified}, records[]{studentId, status}` | `GET /students/{studentId}/courses/{courseId}/attendance` |
 | `teacher.grade-published.v1` | Al cargar o cambiar notas (solo las que cambiaron) | `courseId, examId, examType, grades[]{studentId, grade, status}` | `GET /students/{studentId}/courses/{courseId}/grades` |
-| `teacher.course-result-published.v1` | Al generar un acta FINAL, uno por alumno `APROBADO` o `DESAPROBADO` | `studentId, courseId, subjectId, periodId, siteId, teacherId, finalGrade, status, resultDate, actaNumber` | `GET /students/{studentId}/results?courseId={courseId}` |
 | `teacher.acta-generated.v1` | Al generar un acta | `actaId, number, type, courseId, examId, teacherId, status, date, counts, results[]{studentId, grade, result}` | `GET /courses/{courseId}/results` |
 | `teacher.acta-annulled.v1` | Al anular un acta | `actaId, number, courseId, annulledAt, reason` | `GET /courses/{courseId}/results` (el acta anulada ya no cuenta) |
 | `teacher.exam-created.v1` | Al crear un examen | `courseId, examId, type, name, date, startTime, durationMinutes, modality` | Sin ruta para servicios: el evento trae los datos |

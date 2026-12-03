@@ -319,30 +319,6 @@ def generate_acta(principal: Principal, body: ActaCreateRequest) -> ActaCreatedD
             },
             actor_id=teacher_id,
         )
-        # Analítica (tasa de aprobación por materia/docente/cuatrimestre) consumes one result per student
-        # and course; the acta is the official source, so the teacher module publishes it.
-        if acta.tipo == ActaType.FINAL.value:
-            for sid, _n, _l, g, res in rows:
-                if res.value not in (Result.APROBADO.value, Result.DESAPROBADO.value):
-                    continue
-                event_service.enqueue(
-                    db.session,
-                    EVENT_TYPES.course_result_published,
-                    f"course/{acta.curso_id}/student/{sid}",
-                    {
-                        "studentId": sid,
-                        "courseId": acta.curso_id,
-                        "subjectId": acta.asignatura_id,
-                        "periodId": acta.periodo_id,
-                        "siteId": None,  # TODO(GA): backofficeSiteId of the course's sede (GET /planificacion/sedes)
-                        "teacherId": teacher_id,
-                        "finalGrade": float(g) if g is not None else None,
-                        "status": res.value,
-                        "resultDate": day.isoformat(),
-                        "actaNumber": acta.numero,
-                    },
-                    actor_id=teacher_id,
-                )
         db.session.commit()
     except IntegrityError as e:
         db.session.rollback()
@@ -359,7 +335,15 @@ def generate_acta(principal: Principal, body: ActaCreateRequest) -> ActaCreatedD
 
 
 def _store_outcome(acta: Acta, outcome: acta_sync_service.SyncOutcome) -> None:
-    acta.sync_ok, acta.sync_error, acta.sync_en = outcome.ok, outcome.error, outcome.at
+    """Transacción corta, después de la red. Los rechazos de G9 quedan en la fila (plan D13) y siguen
+    contando como error en cada intento: el resync no los vuelve a mandar, pero la pantalla los muestra."""
+    for detalle in acta.detalles:
+        code = outcome.rejected.get(detalle.alumno_id)
+        if code:
+            detalle.sync_rechazo = code
+    # outcome.error ya incluye los rechazados de ESTE intento; se suman los de intentos anteriores.
+    previous = sum(1 for d in acta.detalles if d.sync_rechazo and d.alumno_id not in outcome.rejected)
+    acta.sync_ok, acta.sync_error, acta.sync_en = outcome.ok, outcome.error + previous, outcome.at
     db.session.commit()
     db.session.refresh(acta)
 

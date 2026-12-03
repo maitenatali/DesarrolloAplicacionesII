@@ -69,7 +69,7 @@ class Settings:
     gateway_hmac_secret: str = ""
     invalid_token_limit_per_minute: int = 30
 
-    academic_auth: str = "static_bearer"
+    academic_auth: str = "service_token"
     academic_static_token: str = ""
     core_events_auth: str = "service_token"
     core_events_static_token: str = ""
@@ -90,7 +90,6 @@ class Settings:
     core_service_client_id: str = ""
     core_service_client_secret: str = ""
     academic_base_url: str = ""
-    academic_supports_teacher_filter: bool = False
     student_directory_base_url: str = ""
     # Backoffice: <BASE>/internal/v1/users/{id}, la ruta que acepta el token de servicio (permiso backoffice:people:read).
     # Por /api/v1 (directo o por el gateway de CORE) Backoffice responde 403 a un token de servicio.
@@ -239,6 +238,18 @@ class Settings:
         auth_verifier = choice("AUTH_VERIFIER", "jwt", ("introspect", "jwt", "dev"))
         if auth_verifier == "dev" and app_env == "production":
             problems.append("AUTH_VERIFIER=dev is refused when APP_ENV=production")
+        # G9 exige el token de servicio de CORE por el gateway (I-14); el JWT del docente no sirve.
+        # TODO(G2): bloquear también static_bearer cuando APP_ENV=production (plan D9, pendiente del equipo).
+        if s("ACADEMIC_AUTH_VERIFIER") == "user_token":
+            problems.append(
+                "ACADEMIC_AUTH_VERIFIER=user_token ya no se admite: Gestión Académica (G9) exige el token "
+                "de servicio de CORE por el gateway (I-14). Usar service_token."
+            )
+            academic_auth = "service_token"
+        else:
+            academic_auth = choice(
+                "ACADEMIC_AUTH_VERIFIER", "service_token", ("service_token", "static_bearer", "none")
+            )
         tz = s("APP_TIMEZONE") or cls.app_timezone
         try:
             ZoneInfo(tz)
@@ -273,11 +284,7 @@ class Settings:
             gateway_hmac_enabled=b("GATEWAY_HMAC_ENABLED", False),
             gateway_hmac_secret=s("GATEWAY_HMAC_SECRET"),
             invalid_token_limit_per_minute=i("INVALID_TOKEN_LIMIT_PER_MINUTE", 30),
-            academic_auth=choice(
-                "ACADEMIC_AUTH_VERIFIER",
-                "static_bearer",
-                ("static_bearer", "service_token", "user_token", "none"),
-            ),
+            academic_auth=academic_auth,
             academic_static_token=s("ACADEMIC_STATIC_TOKEN"),
             core_events_auth=choice(
                 "CORE_EVENTS_AUTH_VERIFIER", "service_token", ("static_bearer", "service_token", "none")
@@ -295,7 +302,6 @@ class Settings:
             core_service_client_id=s("CORE_SERVICE_CLIENT_ID"),
             core_service_client_secret=s("CORE_SERVICE_CLIENT_SECRET"),
             academic_base_url=s("ACADEMIC_BASE_URL").rstrip("/"),
-            academic_supports_teacher_filter=b("ACADEMIC_SUPPORTS_TEACHER_FILTER", False),
             student_directory_base_url=s("STUDENT_DIRECTORY_BASE_URL").rstrip("/"),
             student_directory_path_prefix=_prefix(env, "STUDENT_DIRECTORY_PATH_PREFIX", "/internal/v1"),
             store_mode=choice("STORE_MODE", "mock", ("mock", "live")),

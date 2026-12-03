@@ -10,6 +10,19 @@ def test_me(client):
     ]
 
 
+def test_me_ga_access_denied_is_502_problem(client, integ, monkeypatch):
+    """T5: /me tolera caídas de GA, pero un 403 a nuestro token sale como 502 ACADEMIC_ACCESS_DENIED."""
+    from app.errors import AcademicAccessDenied
+
+    def denied(*a, **k):
+        raise AcademicAccessDenied()
+
+    monkeypatch.setattr(integ.academic, "list_courses_for_teacher", denied)
+    r = client.get("/api/v1/me", headers=as_teacher())
+    assert r.status_code == 502 and r.mimetype == "application/problem+json"
+    assert r.get_json()["code"] == "ACADEMIC_ACCESS_DENIED"
+
+
 def test_teacher_sees_only_own_courses_sorted(client):
     r = client.get("/api/v1/courses", headers=as_teacher())
     assert r.status_code == 200

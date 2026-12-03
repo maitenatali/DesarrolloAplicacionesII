@@ -59,7 +59,7 @@ def public_spec(raw: dict[str, Any], api_base: str) -> dict[str, Any]:
     }
     out["security"] = [{"bearerAuth": []}]
     for path, item in out["paths"].items():
-        if path in ("/health", "/health/ready"):
+        if path in ("/health", "/health/live", "/health/ready"):
             for op in item.values():
                 if isinstance(op, dict):
                     op["security"] = []  # públicos

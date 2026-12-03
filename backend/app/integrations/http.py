@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from typing import Any
 
 import requests
@@ -39,7 +40,7 @@ class HttpClient:
             total=max_retries,
             backoff_factor=0.3,
             status_forcelist=(502, 503, 504),
-            allowed_methods=("GET", "PUT"),
+            allowed_methods=("GET",),  # PUT/POST nunca se reintentan solos (plan D7)
             raise_on_status=False,
         )
         adapter = HTTPAdapter(max_retries=retry, pool_maxsize=pool_maxsize)
@@ -54,6 +55,7 @@ class HttpClient:
         json: Any = None,
         params: dict | None = None,
         template: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> requests.Response:
         """Returns the response for any status < 500 (callers interpret 4xx). 5xx/timeouts raise UpstreamError."""
         if not self.base_url:
@@ -65,14 +67,14 @@ class HttpClient:
                 code="UPSTREAM_NOT_CONFIGURED",
             )
         url = f"{self.base_url}{path}"
+        correlation_id = _correlation_id()
         for attempt in (1, 2):
-            headers = {"Accept": "application/json", **self.auth.headers()}
-            if has_request_context() and getattr(g, "correlation_id", None):
-                headers["X-Correlation-Id"] = g.correlation_id
+            sent = {"Accept": "application/json", **(headers or {}), **self.auth.headers()}
+            sent["X-Correlation-Id"] = correlation_id
             started = time.perf_counter()
             try:
                 resp = self.session.request(
-                    method, url, json=json, params=params, headers=headers, timeout=self.timeout
+                    method, url, json=json, params=params, headers=sent, timeout=self.timeout
                 )
             except requests.RequestException as e:
                 log.warning(
@@ -96,9 +98,21 @@ class HttpClient:
                     "durationMs": round((time.perf_counter() - started) * 1000, 1),
                 },
             )
-            if resp.status_code == 401 and attempt == 1:
-                self.auth.on_unauthorized()
-                continue
+            if resp.status_code == 401:
+                upstream_code = _problem_code(resp)
+                if upstream_code == "INVALID_GATEWAY_SIGNATURE":
+                    # Firma CORE↔vecino mal configurada: un token nuevo no lo arregla (plan D5).
+                    raise UpstreamError(
+                        self.module,
+                        f"El gateway de CORE no pudo firmar la llamada al módulo {self.module}.",
+                        code="UPSTREAM_GATEWAY_SIGNATURE_INVALID",
+                        upstream_status=401,
+                        upstream_code=upstream_code,
+                    )
+                if attempt == 1:
+                    self.auth.on_unauthorized()
+                    if method.upper() == "GET":  # PUT/POST nunca se repiten solos (plan D6)
+                        continue
             if resp.status_code >= 500:
                 raise UpstreamError(self.module, upstream_status=resp.status_code)
             return resp
@@ -111,4 +125,22 @@ class HttpClient:
             f"El módulo {self.module} rechazó la solicitud.",
             code="UPSTREAM_REJECTED",
             upstream_status=resp.status_code,
+            upstream_code=_problem_code(resp),
         )
+
+
+def _correlation_id() -> str:
+    """El del request si hay uno; si no (hilos, CLI) uno nuevo (plan D12)."""
+    if has_request_context() and getattr(g, "correlation_id", None):
+        return str(g.correlation_id)
+    return str(uuid.uuid4())
+
+
+def _problem_code(resp: requests.Response) -> str | None:
+    """`code` del problem+json del vecino; None si el cuerpo no es JSON o no lo trae."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    code = body.get("code") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None

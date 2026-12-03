@@ -103,4 +103,7 @@ EXAM_TYPE_CATALOG = [
 ]
 
 DEGRADED_HEADER = "X-Degraded"
+# Nombre del módulo ante CORE: `source` de los eventos y header X-Service-Name (= claim `service` del token de
+# servicio, `sub=service:teacher`). Contrato CORE §2 y §9.1.
+SERVICE_NAME = "teacher"
 MISSING_FILE_NUMBER = "S/D"

@@ -49,6 +49,7 @@ def _flow(app, core_key):
 
     # ── health + identity + catalogs ────────────────────────────────────────────────
     assert ok(c.get("/api/v1/health"))["status"] == "ok"
+    assert ok(c.get("/api/v1/health/live"))["status"] == "ok"
     ready = ok(c.get("/api/v1/health/ready"))
     assert ready["migrationHead"] == "0004" and ready["integrations"]["core"] == "external"
     assert ok(c.get("/api/v1/me", headers=h))["teacherIds"] == [TEACHER_ID]

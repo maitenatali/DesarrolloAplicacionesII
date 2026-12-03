@@ -6,6 +6,8 @@ from abc import ABC, abstractmethod
 
 from flask import has_request_context, request
 
+from app.constants import SERVICE_NAME
+
 from .token_provider import TokenProvider
 
 
@@ -26,11 +28,18 @@ class StaticBearer(OutboundAuth):
 
 
 class ServiceTokenAuth(OutboundAuth):
-    def __init__(self, provider: TokenProvider):
+    """Token de servicio de CORE. Contrato CORE §2: en llamadas de servicio va `X-Service-Name`, que debe
+    coincidir con el claim `service` del token."""
+
+    def __init__(self, provider: TokenProvider, service_name: str = SERVICE_NAME):
         self._provider = provider
+        self._service_name = service_name
 
     def headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._provider.get_token()}"}
+        return {
+            "Authorization": f"Bearer {self._provider.get_token()}",
+            "X-Service-Name": self._service_name,
+        }
 
     def on_unauthorized(self) -> None:
         self._provider.invalidate()

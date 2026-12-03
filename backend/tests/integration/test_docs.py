@@ -12,6 +12,7 @@ def test_swagger_ui_and_contract_are_public(client):
     assert "/courses" in body["paths"] and "/actas/{acta_id}" in body["paths"]  # relativas al servidor
     assert body["components"]["securitySchemes"]["bearerAuth"]["scheme"] == "bearer"
     assert body["paths"]["/health"]["get"]["security"] == []  # health no pide token
+    assert body["paths"]["/health/live"]["get"]["security"] == []
     assert client.get("/apidocs/openapi.json").status_code == 200  # se mantiene la ruta anterior
 
 

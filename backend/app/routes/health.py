@@ -29,6 +29,13 @@ def health():
     return jsonify({"status": "ok"})
 
 
+@bp.get("/health/live")
+@spec.validate(resp=resp(HTTP_200=HealthDto), tags=["Health"])
+def live():
+    """Liveness (contrato CORE §6): el proceso responde. No toca la base ni a otros módulos."""
+    return jsonify({"status": "ok"})
+
+
 @bp.get("/health/ready")
 @spec.validate(resp=resp(HTTP_200=ReadyDto, HTTP_503=HealthDto), tags=["Health"])
 def ready():

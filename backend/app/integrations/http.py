@@ -54,6 +54,7 @@ class HttpClient:
         json: Any = None,
         params: dict | None = None,
         template: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> requests.Response:
         """Returns the response for any status < 500 (callers interpret 4xx). 5xx/timeouts raise UpstreamError."""
         if not self.base_url:
@@ -66,13 +67,13 @@ class HttpClient:
             )
         url = f"{self.base_url}{path}"
         for attempt in (1, 2):
-            headers = {"Accept": "application/json", **self.auth.headers()}
+            sent = {"Accept": "application/json", **(headers or {}), **self.auth.headers()}
             if has_request_context() and getattr(g, "correlation_id", None):
-                headers["X-Correlation-Id"] = g.correlation_id
+                sent["X-Correlation-Id"] = g.correlation_id
             started = time.perf_counter()
             try:
                 resp = self.session.request(
-                    method, url, json=json, params=params, headers=headers, timeout=self.timeout
+                    method, url, json=json, params=params, headers=sent, timeout=self.timeout
                 )
             except requests.RequestException as e:
                 log.warning(

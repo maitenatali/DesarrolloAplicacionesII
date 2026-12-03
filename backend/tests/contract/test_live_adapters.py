@@ -339,10 +339,31 @@ def test_publish_ok_and_network_error_retryable():
             m.request_history[0].json() == {"eventId": "x"}
             and m.request_history[0].headers["Authorization"] == "Bearer svc"
         )
+        # Contrato CORE §9.2: Idempotency-Key = eventId
+        assert m.request_history[0].headers["Idempotency-Key"] == "x"
         m.post(f"{CORE}/internal/v1/events", exc=requests.exceptions.ConnectionError)
         with pytest.raises(PublishError) as e:
             c.publish({"eventId": "y"})
         assert e.value.retryable is True
+
+
+def test_service_token_calls_send_x_service_name_but_user_token_calls_do_not(app):
+    """Contrato CORE §2: X-Service-Name (= claim `service` del token) solo en llamadas de servicio."""
+    from app.integrations.outbound_auth import ForwardUserToken
+
+    with requests_mock.Mocker() as m:
+        m.post(f"{CORE}/internal/v1/service-auth/token", json={"accessToken": "svc", "expiresIn": 900})
+        m.post(f"{CORE}/internal/v1/events", status_code=202)
+        provider = TokenProvider(CORE, "teacher-service", "secret")
+        CoreEventsLive(HttpClient("core", CORE, ServiceTokenAuth(provider), max_retries=0)).publish(
+            {"eventId": "e1"}
+        )
+        sent = m.request_history[-1].headers
+        assert sent["X-Service-Name"] == "teacher" and sent["Authorization"] == "Bearer svc"
+
+        with app.test_request_context(headers={"Authorization": "Bearer docente"}):
+            headers = ForwardUserToken(ServiceTokenAuth(provider)).headers()
+        assert headers == {"Authorization": "Bearer docente"}  # con el token del usuario no va
 
 
 def test_post_is_never_auto_retried():

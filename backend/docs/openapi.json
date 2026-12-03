@@ -128,6 +128,99 @@
         }
       }
     },
+    "/api/v1/health/live": {
+      "get": {
+        "summary": "Liveness (contrato CORE §6): el proceso responde. No toca la base ni a otros módulos.",
+        "operationId": "get__api_v1_health_live",
+        "description": "",
+        "tags": [
+          "Health"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthDto.9cd60ed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail.c2a0d71"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail.c2a0d71"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail.c2a0d71"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail.c2a0d71"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail.c2a0d71"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail.c2a0d71"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail.c2a0d71"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health/ready": {
       "get": {
         "summary": "ready <GET>",
@@ -3880,6 +3973,26 @@
           }
         }
       }
+    },
+    "/docs/openapi.json": {
+      "get": {
+        "summary": "openapi_json <GET>",
+        "operationId": "get__docs_openapi.json",
+        "description": "",
+        "tags": [],
+        "parameters": [],
+        "responses": {}
+      }
+    },
+    "/docs": {
+      "get": {
+        "summary": "swagger_ui <GET>",
+        "operationId": "get__docs",
+        "description": "",
+        "tags": [],
+        "parameters": [],
+        "responses": {}
+      }
     }
   },
   "components": {
@@ -5786,10 +5899,12 @@
         "additionalProperties": false,
         "properties": {
           "ok": {
+            "description": "Filas enviadas OK a Gestión Académica en ESTE intento de sync.",
             "title": "Ok",
             "type": "integer"
           },
           "error": {
+            "description": "Filas fallidas en este intento + filas que G9 rechazó por BUSINESS_RULE_VIOLATION en cualquier intento (quedan marcadas y no se reenvían).",
             "title": "Error",
             "type": "integer"
           },
@@ -5936,10 +6051,12 @@
         "additionalProperties": false,
         "properties": {
           "ok": {
+            "description": "Filas enviadas OK a Gestión Académica en ESTE intento de sync.",
             "title": "Ok",
             "type": "integer"
           },
           "error": {
+            "description": "Filas fallidas en este intento + filas que G9 rechazó por BUSINESS_RULE_VIOLATION en cualquier intento (quedan marcadas y no se reenvían).",
             "title": "Error",
             "type": "integer"
           },
@@ -6081,10 +6198,12 @@
         "additionalProperties": false,
         "properties": {
           "ok": {
+            "description": "Filas enviadas OK a Gestión Académica en ESTE intento de sync.",
             "title": "Ok",
             "type": "integer"
           },
           "error": {
+            "description": "Filas fallidas en este intento + filas que G9 rechazó por BUSINESS_RULE_VIOLATION en cualquier intento (quedan marcadas y no se reenvían).",
             "title": "Error",
             "type": "integer"
           },
@@ -6131,10 +6250,12 @@
         "additionalProperties": false,
         "properties": {
           "ok": {
+            "description": "Filas enviadas OK a Gestión Académica en ESTE intento de sync.",
             "title": "Ok",
             "type": "integer"
           },
           "error": {
+            "description": "Filas fallidas en este intento + filas que G9 rechazó por BUSINESS_RULE_VIOLATION en cualquier intento (quedan marcadas y no se reenvían).",
             "title": "Error",
             "type": "integer"
           },

@@ -71,7 +71,7 @@ mocks and live adapters use the shapes those modules published, so going live is
 | Student directory | unknown owner, `GET /students?ids=` | **Backoffice** `GET /api/v1/users/{userId}` → `{userId,email,firstName,lastName,documentId,fileNumber,roles,status,siteId,careerId}` (fetched in parallel; 404 = unknown). Also used for the teacher's own name (`GET /me`, acta `teacherName`) — professor's correction to other teams: "Falta consumir los datos del usuario logueado (Backoffice)". |
 | GA periods | had enrollment dates | GA `/planificacion/periodos` returns `{id,anio,numero,fechaInicio,fechaFin}` → `enrollmentFrom/Until` are now optional. GA routes live under `/api`. |
 | Event envelope | `correlationId` any string | CORE requires `correlationId` **UUID**, `actor.type ∈ {user,service,system}`, `source` = token module (`teacher`). Inbound non-UUID `X-Correlation-Id` is replaced. |
-| Events | 5 | + **`teacher.course-result-published.v1`**, one per student with `APROBADO`/`DESAPROBADO` in a FINAL acta: `{studentId, courseId, subjectId, periodId, siteId, teacherId, finalGrade, status, resultDate, actaNumber}` — the shape Analítica asked for ("tasa de aprobación por materia, por docente y por cuatrimestre"). |
+| Events | 5 | ~~+ `teacher.course-result-published.v1`~~ — **retired 2026-12-03** (see the 2026-12-03 entry below): CORE never catalogued it: it was never in `CORE_EVENT_CATALOG` (`app/constants.py`), so `event_service.enqueue` dropped it (`event_not_cataloged`) with the default catalog; the 2026-12-03 Trello round (`specs/integracion-trello-ronda2/`) removed it. |
 | Student notification | not done | TPO §1: "Cuando se carga el resultado de un examen el portal debe mostrar una notificación en tiempo real". On every new/changed numeric grade we queue `POST /internal/v1/notifications` (type `TEACHER_EXAM_RESULT_PUBLISHED`, `actionUrl` `/student/courses/{courseId}/exams/{examId}`, `sourceReference` idempotent per grade value). Same outbox, `outbox_event.kind = NOTIFICATION`. |
 | Calendar / purchases | Phase-4 placeholders | `GET /calendar?from&to` = own exams + GA exam turns + academic events (module 6 shape) + dining reservations (module 4 `dining.reservation.created.v1`). `GET /purchases` = store purchases (module 7's `store.purchase.completed.v1` shape). Mock data (`integrations/campus_mock.py`). Wallet balance/top-up and notifications are **CORE** endpoints (frontend → CORE, here → simulator). |
 | Errors | problem+json | + `instance` field (CORE returns it). |
@@ -91,6 +91,19 @@ Test suite: 150 tests; three end-to-end tests (`tests/integration/test_e2e_*.py`
 that **every** registered route is exercised.
 
 ---
+
+### 0.1.1 Integration round 2 — 2026-12-03 (Trello 02/12; spec `specs/integracion-trello-ronda2/`)
+
+| Topic | Before | Now |
+|---|---|---|
+| GA auth | `ACADEMIC_AUTH_VERIFIER=user_token` (teacher JWT through the gateway) | **`service_token`** (default) through CORE's gateway (I-14). `user_token` is refused at boot (`ConfigError`). `ACADEMIC_BASE_URL=<CORE>/api/v1/academic`, never G9 directly. |
+| "My courses" | `GET /planificacion/cursos` + detail fan-out (or `?docenteId=` behind `ACADEMIC_SUPPORTS_TEACHER_FILTER`, removed) | `GET /planificacion/docentes/{docenteId}/cursos[?periodoId=]` + detail of each course, local `docenteId == sub` filter, cached 60 s per `(docenteId, periodId)`. A 404 on that route → warning `ga_teacher_courses_route_missing` and the old fan-out (plan B). A course whose detail is 403/404 is skipped; if every listed detail is 403 → `502 ACADEMIC_ACCESS_DENIED`. |
+| GA errors | 403 → `UPSTREAM_REJECTED` | 403 → `502 ACADEMIC_ACCESS_DENIED`, except a 403 (or 404) on ONE course detail inside the "my courses" listing: that course is skipped; if EVERY listed course detail is 403, the listing raises `502 ACADEMIC_ACCESS_DENIED`. 401 `INVALID_GATEWAY_SIGNATURE` → `502 UPSTREAM_GATEWAY_SIGNATURE_INVALID` (no token renewal); any other 401 renews the token and retries **GET only**. |
+| Retries | urllib3 retried GET and PUT on 502/503/504 | GET only. Every outbound call sends `X-Correlation-Id` (new UUID outside a request). |
+| Acta sync | every failure retried by the manual resync | 400 `BUSINESS_RULE_VIOLATION` from G9 is stored in `acta_detalle.sync_rechazo` (migration `0005`); the resync skips that row but keeps counting it in `sync.error`. |
+| Backoffice directory | 404 = unknown | 400 and 404 = unknown (warning `directory_user_not_found`); 401/403/5xx/timeout = `STUDENT_DIRECTORY_UNAVAILABLE`. |
+| Dining | flat `slotAt`/`amount`/`currency` | `slot.startAt`, `cost.amount`, `cost.currency` (flat shape still accepted). Calendar `reference` adds `currency`. |
+| Events | `teacher.course-result-published.v1` on FINAL actas | **retired** (D26 superseded). |
 
 ## 1. Goals, scope, non-goals
 
@@ -123,7 +136,7 @@ The Spring Boot project has entities, enums, repositories, `schema.sql`, `seed.s
 The GA contract says its endpoints require `ACADEMIC_ADMIN` or `ACADEMIC_ADMIN`, and that "el Portal de Docencia consume estas rutas con ACADEMIC_ADMIN". **[SRC: contract §Alcance]** A logged-in teacher has a teacher role, not an administrative one. Today's frontend (`api/academic.ts`) calls GA with the *user's* token. That will return 403 in production. Therefore:
 
 - `teacher-service` calls GA **with a service credential**, and the frontend calls `teacher-service` instead. **[DERIVED]**
-- This also lets the backend absorb the **N+1 problem**: GA has no `?docenteId=` filter, so the frontend currently fetches every course detail to find the teacher's own. The backend does it once, with bounded concurrency and caching, behind one method (`list_courses_for_teacher`) that can switch to a native filter when GA ships it. **[DERIVED + SRC: contract table]**
+- This also lets the backend absorb the **N+1 problem**: the frontend used to fetch every course detail to find the teacher's own. The backend does it once, with bounded concurrency and caching, behind one method (`list_courses_for_teacher`), which now uses GA's `GET /planificacion/docentes/{docenteId}/cursos` (see §0.1.1 and §9.5). **[DERIVED + SRC: contract table]**
 
 ### 2.3 The sources disagree; here is the precedence
 | Topic | `FlujoDatos.xlsx` (pre-correction) | Real / newer source | **Use** |
@@ -337,7 +350,7 @@ GATEWAY_HMAC_ENABLED=false         # [OPEN] enable when CORE documents the signe
 GATEWAY_HMAC_SECRET=
 
 # ── Outbound auth (how WE authenticate to other modules) ─────────────
-ACADEMIC_AUTH_VERIFIER=static_bearer   # static_bearer | service_token | none
+ACADEMIC_AUTH_VERIFIER=service_token   # service_token (default) | static_bearer | none; user_token → ConfigError
 ACADEMIC_STATIC_TOKEN=             # simple bearer required by GA today
 CORE_EVENTS_AUTH_VERIFIER=service_token   # service_token | static_bearer
 CORE_EVENTS_STATIC_TOKEN=
@@ -353,8 +366,7 @@ STUDENT_DIRECTORY_MODE=
 CORE_BASE_URL=https://core-api-production-e458.up.railway.app
 CORE_SERVICE_CLIENT_ID=            # from CORE team
 CORE_SERVICE_CLIENT_SECRET=
-ACADEMIC_BASE_URL=                 # gateway prefix, e.g. https://<gateway>/api/v1/academic  [OPEN: /api vs /api/v1]
-ACADEMIC_SUPPORTS_TEACHER_FILTER=false   # flip to true once GA ships ?docenteId=
+ACADEMIC_BASE_URL=                 # <CORE>/api/v1/academic (CORE gateway; never G9 directly)
 STUDENT_DIRECTORY_BASE_URL=        # [OPEN]
 HTTP_TIMEOUT_CONNECT=3
 HTTP_TIMEOUT_READ=8
@@ -936,11 +948,11 @@ Each live adapter receives an `OutboundAuth` from the factory; swapping to a bet
 | `list_exam_turns` | `GET /planificacion/turnos-examen` | response key is `nombre` (not `titulo`) |
 | `list_courses` | `GET /planificacion/cursos?periodoId=` | list DTO has `asignaturaId` only (no subject name) |
 | `get_course` | `GET /planificacion/cursos/{id}` | `{curso{asignatura{…},periodo{…}}, docentes[], inscripciones[], horarios[]}` |
-| `list_courses_for_teacher` | (a) native `?docenteId=` when `ACADEMIC_SUPPORTS_TEACHER_FILTER`; else (b) `list_courses` + `get_course` fan-out filtered by `docentes[].docenteId ∈ keys` | fan-out uses a `ThreadPoolExecutor(ACADEMIC_FANOUT_CONCURRENCY)`; each result also warms the course cache |
+| `list_courses_for_teacher` | `GET /planificacion/docentes/{docenteId}/cursos[?periodoId=]` per teacher key + `get_course` of each listed course, kept only if `docentes[].docenteId == sub`; on 404 of that route (warning `ga_teacher_courses_route_missing`) plan B = `list_courses` + `get_course` fan-out with the same filter | cached 60 s per `(docenteId, periodId)`; details fetched with a `ThreadPoolExecutor(ACADEMIC_FANOUT_CONCURRENCY)` and each one warms the course cache; a course whose detail is 403/404 is skipped, but if every listed detail is 403 → `502 ACADEMIC_ACCESS_DENIED`; a 403 on any other GA call → `502 ACADEMIC_ACCESS_DENIED` |
 | `list_prerequisites` | `GET /academica/asignaturas/{id}/correlatividades` | |
 | `update_enrollment_result` | `PUT /planificacion/cursos/{cursoId}/inscripciones/{alumnoId}` body `{estado, notaFinal, fechaResultado}` | `notaFinal` null or 0..10; allowed `estado`: `INSCRIPTO,CURSANDO,BAJA,REGULAR,LIBRE,APROBADO,DESAPROBADO`; **URL-encode `alumnoId`** |
 
-- `ACADEMIC_BASE_URL` includes the gateway prefix; paths above are appended. **[OPEN]** `/api` vs `/api/v1`.
+- `ACADEMIC_BASE_URL` includes the gateway prefix (`<CORE>/api/v1/academic`); paths above are appended. Calls carry the CORE service token (`ACADEMIC_AUTH_VERIFIER=service_token`).
 - Roster excludes `estado == "BAJA"` (matches `listStudents` in the frontend).
 - Day names arrive as English `DayOfWeek` (`MONDAY`); keep as-is internally, map labels in the frontend.
 - Cache `get_course` by id in a `TTLCache(maxsize=512, ttl=ACADEMIC_COURSE_CACHE_TTL)`; `fresh=True` bypasses (used by acta generation).
@@ -1557,6 +1569,8 @@ Validation errors add:
 | `ACTA_ALREADY_EXISTS`, `ACTA_ALREADY_ANNULLED`, `ACTA_ANNULLED` | 409 | acta state |
 | `CONFLICT` | 409 | generic DB conflict |
 | `UPSTREAM_ERROR`, `UPSTREAM_REJECTED`, `STUDENT_DIRECTORY_UNAVAILABLE` | 502 | dependency failed |
+| `ACADEMIC_ACCESS_DENIED` | 502 | Gestión Académica answered 403 to our service token (configuration, not the teacher) |
+| `UPSTREAM_GATEWAY_SIGNATURE_INVALID` | 502 | a neighbour behind CORE's gateway answered 401 `INVALID_GATEWAY_SIGNATURE`; the token is not renewed |
 | `UPSTREAM_TIMEOUT` | 504 | dependency timeout |
 | `AUTH_UNAVAILABLE`, `SERVICE_UNAVAILABLE` | 503 | |
 | `INTERNAL_ERROR` | 500 | bug |
@@ -1816,7 +1830,7 @@ Each phase ends **green** (tests pass, Swagger updated, README section written).
 
 **Gestión Académica**
 1. Gateway prefix (`/api` vs `/api/v1`); role used when we call them (`ACADEMIC_ADMIN`?) and how our service token carries it.
-2. `GET /planificacion/cursos?docenteId=` filter and subject name in the list DTO (removes the fan-out). *Default:* fan-out + cache.
+2. ~~Teacher filter on courses~~ — resolved 2026-12-03: `GET /planificacion/docentes/{docenteId}/cursos` (§0.1.1). Still open: subject name in the list DTO.
 3. Per-student enrollments endpoint (`GET /planificacion/alumnos/{id}/inscripciones`) — needed by Student Portal, not by us.
 4. Sync semantics: what `estado` for an **absent** student; whether acta number must be sent; whether an **annulled** acta must revert their record; which `estado/notaFinal` their regularity engine expects for CURSADA. *Defaults:* absent not sent; no number; no revert; `REGULAR/LIBRE` with null grade.
 5. Sede/aula lookup endpoints (only ids today).
@@ -1867,7 +1881,7 @@ Each phase ends **green** (tests pass, Swagger updated, README section written).
 | D23 | Teacher identity = CORE `sub` = Backoffice UUID = GA `docenteId` (no email heuristic) | **decided** | `Principal.docente_keys` |
 | D24 | Student directory = Backoffice users API | **decided** | `integrations/student_directory_*` |
 | D25 | Grade publication notifies each student through CORE notifications (outbox kind NOTIFICATION) | **decided** (TPO §1) | `grade_service.py`, `event_service.py` |
-| D26 | Per-student `teacher.course-result-published.v1` for Analítica | **decided** | `acta_service.py` |
+| D26 | Per-student `teacher.course-result-published.v1` for Analítica | **superseded (2026-12-03)**: event retired | — |
 
 ---
 

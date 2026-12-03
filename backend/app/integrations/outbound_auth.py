@@ -61,6 +61,7 @@ def _request_bearer() -> str:
 class ForwardUserToken(OutboundAuth):
     """Reenvía el `Authorization` del request que estamos atendiendo (el token del usuario logueado).
 
+    Lo usan Comedor y Tienda. Gestión Académica NO: G9 exige el token de servicio (plan D11).
     Fuera de un request (worker, reintentos) usa `fallback` (p. ej. el token de servicio), si hay.
     Para usarlo desde un hilo, el hilo tiene que correr con `contextvars.copy_context()` del request.
     Un 401 con el token del usuario NO invalida el token de servicio compartido.

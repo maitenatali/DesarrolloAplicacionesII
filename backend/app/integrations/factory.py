@@ -38,9 +38,6 @@ def _auth(kind: str, static_token: str, provider: TokenProvider | None) -> Outbo
         return StaticBearer(static_token)
     if kind == "service_token" and provider is not None:
         return ServiceTokenAuth(provider)
-    if kind == "user_token":
-        # token del docente (p. ej. GA por el gateway de CORE); fuera de un request, token de servicio
-        return ForwardUserToken(ServiceTokenAuth(provider) if provider is not None else None)
     return NoAuth()
 
 

@@ -170,28 +170,6 @@ def test_m9_grouped_prerequisites_and_flat_schedule():
         assert (s[0].start.hour, s[0].end.hour) == (18, 21)
 
 
-def test_user_token_mode_forwards_docente_jwt_and_skips_403_courses(app):
-    """ACADEMIC_AUTH_VERIFIER=user_token: GA por el gateway con el JWT del docente; 403 en un curso ajeno
-    no corta el listado (I-14). Fuera de un request se usa el token de servicio y un 401 del docente no lo invalida."""
-    from app.integrations.outbound_auth import ForwardUserToken
-
-    with requests_mock.Mocker() as m:
-        m.post(f"{CORE}/internal/v1/service-auth/token", json={"accessToken": "svc", "expiresIn": 900})
-        m.get(f"{GA}/planificacion/cursos", json=[{"id": 42}, {"id": 43}])
-        m.get(f"{GA}/planificacion/cursos/42", json=CURSO_42)
-        m.get(f"{GA}/planificacion/cursos/43", status_code=403)
-        m.get(f"{GA}/planificacion/periodos", json=[PERIODO])
-        provider = TokenProvider(CORE, "cid", "secret")
-        a = ga(ForwardUserToken(ServiceTokenAuth(provider)))
-        with app.test_request_context(headers={"Authorization": "Bearer docente-jwt"}):
-            mine = a.list_courses_for_teacher({"5f0a8e21-4c7b-4d19-9a3e-61b2c8d7f034"})
-        assert [d.course.id for d in mine] == [42]
-        ga_calls = [r for r in m.request_history if r.url.startswith(GA)]
-        assert {r.headers["Authorization"] for r in ga_calls} == {"Bearer docente-jwt"}
-        a.list_periods()  # sin request: token de servicio
-        assert m.request_history[-1].headers["Authorization"] == "Bearer svc"
-
-
 def test_list_courses_for_teacher_fanout_filters_by_docente():
     other = {
         **CURSO_42,
